@@ -7,7 +7,7 @@ namespace disklens::constants {
 inline constexpr const char* APP_NAME = "DiskLens Agent";
 inline constexpr const char* APP_VERSION = "0.1.0";
 
-inline constexpr const char* DEFAULT_BACKEND_URL = "[IP Address]";
+inline constexpr const char* DEFAULT_BACKEND_URL = "https://localhost:3000";
 inline constexpr const char* DEFAULT_CONFIG_PATH = "config/agent.json";
 inline constexpr const char* DEFAULT_LOG_DIR = "logs";
 inline constexpr const char* DEFAULT_DATA_DIR = "data";
