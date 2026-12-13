@@ -23,7 +23,8 @@ namespace {
 
 std::string normalized(const fs::path& part) {
     std::string text = part.u8string();
-#ifdef _WIN32   // Windows paths ignore case (ASCII only here)
+#ifdef _WIN32   // Windows paths ignore case and '/' vs '\\'
+    std::replace(text.begin(), text.end(), '/', '\\');
     std::transform(text.begin(), text.end(), text.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 #endif
@@ -34,7 +35,7 @@ std::string normalized(const fs::path& part) {
 bool isInside(const fs::path& path, const fs::path& root) {
     auto p = path.begin();
     for (auto r = root.begin(); r != root.end(); ++r) {
-        if (r->empty()) continue;   // trailing slash
+        if (r->empty() || *r == ".") continue;   // trailing slash or '.'
         if (p == path.end() || normalized(*p) != normalized(*r)) return false;
         ++p;
     }
@@ -44,8 +45,16 @@ bool isInside(const fs::path& path, const fs::path& root) {
 std::vector<fs::path> blockedLocations() {
 #ifdef _WIN32
     std::vector<fs::path> blocked;
-    for (const char* name : {"SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"})
-        if (const char* value = std::getenv(name)) blocked.emplace_back(value);
+    for (const char* name : {"SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"}) {
+        if (const char* value = std::getenv(name)) {
+            if (*value != '\0') {
+                std::error_code ec;
+                fs::path p = fs::u8path(value).lexically_normal();
+                fs::path canon = fs::canonical(p, ec);
+                blocked.push_back(ec ? p : canon);
+            }
+        }
+    }
     return blocked;
 #else
     return {"/proc", "/sys", "/dev"};
@@ -56,7 +65,7 @@ std::vector<fs::path> blockedLocations() {
 bool hasWindowsLink(const fs::path& path) {
 #ifdef _WIN32
     fs::path current;
-    for (const auto& part : path) {
+    for (const auto& part : path.lexically_normal()) {
         current /= part;
         if (current.relative_path().empty()) continue;   // drive root
         WIN32_FIND_DATAW data;

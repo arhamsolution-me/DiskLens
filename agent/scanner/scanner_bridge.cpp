@@ -8,9 +8,19 @@
 #include <cctype>
 #include <nlohmann/json.hpp>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
+#endif
 
 namespace disklens::scanner {
 namespace {
@@ -89,9 +99,63 @@ bool exchangeScanData(const string& command,
         return true;
     }
 
-    // Write frame over Linux IPC pipe if configured (with timeout)
+    // Write frame over IPC pipe if configured (with timeout)
     if (!bridgeState.ipcPipePath.empty()) {
         bool writeOk = false;
+#ifdef _WIN32
+        const string line = requestText + "\n";
+        wstring pipePathW;
+        int wideLen = ::MultiByteToWideChar(
+            CP_UTF8, MB_ERR_INVALID_CHARS,
+            bridgeState.ipcPipePath.data(),
+            static_cast<int>(bridgeState.ipcPipePath.size()),
+            nullptr, 0);
+        if (wideLen > 0) {
+            pipePathW.resize(static_cast<size_t>(wideLen));
+            if (::MultiByteToWideChar(
+                    CP_UTF8, MB_ERR_INVALID_CHARS,
+                    bridgeState.ipcPipePath.data(),
+                    static_cast<int>(bridgeState.ipcPipePath.size()),
+                    pipePathW.data(), wideLen) == wideLen) {
+                HANDLE hPipe = ::CreateFileW(
+                    pipePathW.c_str(),
+                    GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr,
+                    OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL,
+                    nullptr);
+                if (hPipe == INVALID_HANDLE_VALUE && ::GetLastError() == ERROR_PIPE_BUSY) {
+                    if (::WaitNamedPipeW(pipePathW.c_str(), 2000)) {
+                        hPipe = ::CreateFileW(
+                            pipePathW.c_str(),
+                            GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            nullptr,
+                            OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL,
+                            nullptr);
+                    }
+                }
+                if (hPipe != INVALID_HANDLE_VALUE) {
+                    DWORD written = 0;
+                    if (::WriteFile(hPipe, line.data(), static_cast<DWORD>(line.size()),
+                                    &written, nullptr) &&
+                        written == static_cast<DWORD>(line.size())) {
+                        writeOk = true;
+                    }
+                    ::CloseHandle(hPipe);
+                } else {
+                    ofstream pipeOut(bridgeState.ipcPipePath, ios::app);
+                    if (pipeOut.is_open()) {
+                        pipeOut << line;
+                        pipeOut.flush();
+                        writeOk = pipeOut.good();
+                    }
+                }
+            }
+        }
+#else
         int fd = ::open(bridgeState.ipcPipePath.c_str(), O_WRONLY | O_NONBLOCK);
         if (fd >= 0) {
             struct pollfd pfd{};
@@ -112,6 +176,7 @@ bool exchangeScanData(const string& command,
                 writeOk = pipeOut.good();
             }
         }
+#endif
 
         if (!writeOk) {
             outResponse = json({

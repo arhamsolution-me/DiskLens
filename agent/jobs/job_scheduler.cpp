@@ -71,9 +71,15 @@ bool scheduleJob(const string& jobId,
 
     // Reject invalid calendar dates like Feb 30
     tm checkedTime = {};
+#ifdef _WIN32
+    if (localtime_s(&checkedTime, &scheduledTime) != 0) {
+        return false;
+    }
+#else
     if (localtime_r(&scheduledTime, &checkedTime) == nullptr) {
         return false;
     }
+#endif
     if (checkedTime.tm_year != original.tm_year ||
         checkedTime.tm_mon != original.tm_mon ||
         checkedTime.tm_mday != original.tm_mday ||

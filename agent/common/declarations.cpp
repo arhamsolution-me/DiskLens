@@ -339,6 +339,8 @@ bool launchScanner(const std::string& executablePath,
                    const std::vector<std::string>& args);
 int monitorScanner();
 bool terminateScanner();
+bool sendToScanner(const std::string& message);
+bool receiveFromScanner(std::string& outMessage, int timeoutMs);
 
 bool exchangeScanData(const std::string& command, const std::string& payload,
                       std::string& outResponse);
