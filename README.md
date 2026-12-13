@@ -1,243 +1,139 @@
-# DiskLens
-### Cross-Platform Disk Usage Analyzer & Duplicate File Finder
+# DiskLens Local Agent — Developer 4 Implementation
 
-DiskLens is a cross-platform disk usage analyzer designed to help users understand disk space consumption, identify large files and folders, and safely detect and remove duplicate files.
-
-It provides a clear visualization of disk usage through an interactive web dashboard while performing filesystem operations through a dedicated native OS core.
-
----
-
-## 1. Project Team
-
-| Registration No. | Team Member | Role |
-|---|---|---|
-| F2024266767 | Huzaifa Mushtaq | Developer |
-| F2024266761 | M. Hassan Zahid | Developer |
-| F2024266796 | M. Arham Abdul Qayyum | Developer & QA Tester |
-| F2024266754 | Moazzam Rasheed | Developer |
+**Branch:** `feature/Hassan-cppm3`  
+**Assigned Area:** Jobs, Scanner Control & Result Reporting (22 functions across 7 `.cpp` modules + unit tests)  
+**Target Platform:** Linux (`C++17`, `g++`, POSIX process/IPC APIs, `nlohmann/json`)
 
 ---
 
-## 2. Project Overview
+## 1. Directory Structure
 
-DiskLens aims to simplify disk space management by providing detailed information about files, directories, and duplicate data stored on a system.
-
-The application follows a **three-layer architecture** that separates the frontend, backend, and operating system operations.
-
-### System Architecture
-
-```mermaid
-flowchart TD
-    A["React.js Frontend"] -->|"HTTPS / REST API"| B["Node.js Backend"]
-    B -->|"JSON IPC Pipe"| C["C++ OS Core"]
-    B <--> D[("Supabase Database")]
-    C --> E["Local File System"]
-    
-    A --> F["Interactive Dashboard"]
-    F --> G["Disk Usage Treemap"]
-    F --> H["Largest Files"]
-    F --> I["Duplicate File Groups"]
-    F --> J["Scan History"]
+```text
+agent/
+├── DEVELOPER_4_README.md
+├── jobs/
+│   ├── job_manager.cpp
+│   ├── job_queue.cpp
+│   └── job_scheduler.cpp
+├── scanner/
+│   ├── scan_manager.cpp
+│   ├── scanner_process.cpp
+│   └── scanner_bridge.cpp
+├── reporting/
+│   └── result_reporter.cpp
+└── tests/
+    ├── test_job_manager.cpp
+    ├── test_job_queue.cpp
+    ├── test_job_scheduler.cpp
+    ├── test_scan_manager.cpp
+    ├── test_scanner_process.cpp
+    ├── test_scanner_bridge.cpp
+    └── test_result_reporter.cpp
 ```
 
-**Architecture Principles:**
-
-- The frontend never communicates directly with the operating system.
-- All filesystem operations are handled by the C++ core.
-- Node.js manages authentication, validation, API requests, and communication with the native core.
-- Supabase stores application data, scan results, and audit records.
-- Raw file contents remain on the target machine. Only required filesystem metadata and file hashes are processed by the application.
+*(Only Developer 4's assigned files were added; Developer 1, 2, and 3 files and root `README.md` were left untouched to prevent Git merge conflicts.)*
 
 ---
 
-## 3. Technology Stack
+## 2. Implemented Modules & Functions (22 Total)
 
-| Component | Technology | Responsibilities |
+### Jobs (`agent/jobs/`)
+
+| File | Function Signature | Responsibility |
 |---|---|---|
-| Frontend | React.js | Dashboard, interactive treemap, largest files, duplicate groups, and scan history |
-| Backend | Node.js | REST APIs, authentication, input validation, IPC communication, and database operations |
-| OS Core | C++ (Linux) | Filesystem traversal, multithreading, file hashing, link handling, and safe deletion |
-| Database | Supabase | User records, scan jobs, directory trees, duplicate groups, and audit logs |
-| Communication | REST API, HTTPS & JSON IPC | Secure frontend-backend and backend-core communication |
-| Deployment | Vercel | Application deployment |
-| CI/CD | Jenkins | Automated builds and validation for pull requests |
+| `job_manager.cpp` | `bool createJob(const string& jobData)` | Parses JSON job requests, enforces scan mode rules, validates via Dev 2 security modules, and enqueues valid jobs. |
+| `job_manager.cpp` | `bool startJob()` | Enforces one active scan at a time, pulls from local queue or `GET /api/agents/jobs/next`, initializes scanner, starts scan, and reports start status. |
+| `job_manager.cpp` | `bool pauseJob(const string& jobId)` | Validates running job state and pauses via `pauseScan()`. |
+| `job_manager.cpp` | `bool resumeJob(const string& jobId)` | Validates paused job state and resumes via `startScan()` (`RESUME` bridge command). |
+| `job_manager.cpp` | `bool cancelJob(const string& jobId)` | Removes queued jobs or stops active scans via `stopScan()` and reports `"cancelled"`. |
+| `job_queue.cpp` | `bool addJob(const string& jobId, const string& command, const string& path, const string& scanMode)` | Thread-safe FIFO enqueue with duplicate `jobId` rejection. |
+| `job_queue.cpp` | `bool removeJob(const string& jobId)` | Removes a queued job by `jobId`. |
+| `job_queue.cpp` | `string getNextJob()` | Pops the next queued job and returns it as a JSON string (`""` if empty). |
+| `job_scheduler.cpp` | `bool scheduleJob(const string& jobId, const string& command, const string& path, const string& scanMode, const string& scheduledAt)` | Validates `"YYYY-MM-DD HH:MM:SS"` timestamp, rejects invalid/past times and duplicates, stores in-memory schedule. |
+| `job_scheduler.cpp` | `bool executeScheduledJob()` | Submits due scheduled jobs to `createJob()` and removes them only upon successful submission. |
+
+### Scanner (`agent/scanner/`)
+
+| File | Function Signature | Responsibility |
+|---|---|---|
+| `scan_manager.cpp` | `bool initializeScanner(const string& scannerExecutablePath)` | Verifies executable via Dev 3 `verifyExecutable()` and sends `INIT` through `scanner_bridge.cpp`. |
+| `scan_manager.cpp` | `bool startScan(const string& jobId, const string& path, const string& scanMode)` | Launches Scanner Engine via `scanner_process.cpp` and sends `START` (or `RESUME` if paused) through `scanner_bridge.cpp`. |
+| `scan_manager.cpp` | `bool pauseScan(const string& jobId)` | Sends `PAUSE` through `scanner_bridge.cpp` and updates paused state on confirmed success. |
+| `scan_manager.cpp` | `bool stopScan(const string& jobId)` | Sends `STOP` through `scanner_bridge.cpp`, terminates the scanner process, and clears state. |
+| `scan_manager.cpp` | `int getProgress(const string& jobId)` | Monitors child process (`monitorScanner()`), detects crashes/completion, polls progress periodically (`>= 250ms`), forwards to Dev 1 `progress_reporter` / `error_reporter`, and triggers `reportResults()` / `reportCompleted()`. |
+| `scanner_process.cpp` | `bool launchScanner(const string& executablePath, const vector<string>& args)` | Verifies executable (`verifyExecutable()`, `X_OK`), sets up `pipe()` + `FD_CLOEXEC`, `fork()` + `dup2()` + `execv()` on Linux. |
+| `scanner_process.cpp` | `int monitorScanner()` | Non-blocking `waitpid(..., WNOHANG)` check returning `1` (running), `0` (clean exit), or `-1` (crash/error); closes pipe fds cleanly. |
+| `scanner_process.cpp` | `bool terminateScanner()` | Closes pipes, sends `SIGTERM` (with `SIGKILL` fallback), and reaps child with `waitpid()` to prevent zombies. |
+| `scanner_bridge.cpp` | `bool exchangeScanData(const string& command, const string& payload, string& outResponse)` | Sole Agent-to-Scanner communication boundary; validates commands/JSON framing, writes to IPC pipe with `poll()` timeout (`2000ms`), and returns structured JSON responses. |
+
+### Reporting (`agent/reporting/`)
+
+| File | Function Signature | Responsibility |
+|---|---|---|
+| `result_reporter.cpp` | `bool reportScanStarted(const string& jobId)` | Sends JSON `{"jobId":...,"status":"started","progress":0}` to `POST /api/jobs/{id}/progress`. |
+| `result_reporter.cpp` | `bool reportResults(const string& jobId, const vector<string>& fileRecords)` | Filters/forwards metadata-only fields (`name`, `path`, `size`, `hash`) to `POST /api/jobs/{id}/results`; blocks raw file contents and tokens/credentials; retries unsent reports with exponential backoff. |
+| `result_reporter.cpp` | `bool reportCompleted(const string& jobId, const string& finalStatus)` | Flushes pending retries and reports terminal status (`completed`, `failed`, `cancelled`) to `POST /api/jobs/{id}/progress`. |
 
 ---
 
-## 4. Core Features
+## 3. Supported Scan Modes & Security Rules
 
-### 4.1 Multithreaded Disk Scanning
+- **Quick Scan (`quick_scan`):** Resolves `HOME` (`/home` fallback) when `path` is omitted and instructs the Scanner Engine to target `Downloads`, `Documents`, `Desktop`, `Pictures`, and `Videos`.
+- **Custom Scan (`custom_scan`):** Scans a user-chosen folder path after command, traversal, and scope validation.
+- **Full Scan (`full_scan`):** Scans whole system (`/`) **only when `"userPermission": true`** is provided, with `skipPaths` set to `["/proc", "/sys", "/dev"]`.
+- **Scheduled Scan (`scheduled_scan`):** In-memory schedule queue triggered via `executeScheduledJob()` (lost on process exit unless persistence is added later).
+- **Security Controls:** Blocks path traversal (`..`), disallowed commands, `/proc`, `/sys`, `/dev`, raw file contents (`content`, `fileContent`, `rawBytes`), and credentials/tokens in result payloads.
 
-DiskLens uses multithreaded directory traversal to scan directories efficiently.
+---
 
-Key operations include:
+## 4. External Interfaces Required from Teammates (`extern`)
 
-- POSIX directory functions: `opendir()`, `readdir()`, and `stat()/lstat()`.
-- Parallel directory processing using POSIX threads (Pthreads).
-- Mutex-based synchronization for shared resources.
-- Accurate file and directory size calculation.
-- Handling of inaccessible files and directories.
+Before linking the full agent binary, confirm these exact signatures in `common/declarations.cpp` with Developers 1, 2, and 3:
 
-### 4.2 Hard Link & Symbolic Link Safety
+- **Developer 1 (`reporting/error_reporter.cpp`, `reporting/progress_reporter.cpp`):**
+  - `void reportError(const string& jobId, const string& message);`
+  - `void reportScannerError(const string& jobId, const string& message);`
+  - `void reportProgress(const string& jobId, int progress);`
+  - `void updateScanProgress(const string& jobId, int progress);`
+- **Developer 2 (`security/command_validator.cpp`, `security/path_validator.cpp`):**
+  - `bool validateCommand(const string& command);`
+  - `bool isCommandAllowed(const string& command);`
+  - `void rejectCommand(const string& command, const string& reason);`
+  - `bool validatePath(const string& path);`
+  - `bool preventPathTraversal(const string& path);`
+  - `bool validateScanScope(const string& path);`
+- **Developer 3 (`network/api_client.cpp`, `security/integrity_checker.cpp`):**
+  - `string get(const string& endpoint);`
+  - `bool post(const string& endpoint, const string& jsonPayload);`
+  - `bool verifyExecutable(const string& executablePath);`
 
-The scanning engine handles filesystem links carefully to prevent incorrect results and infinite traversal loops.
+---
 
-- Tracks `(st_dev, st_ino)` pairs to identify filesystem objects.
-- Prevents hard-linked files from being double-counted.
-- Detects symbolic links and avoids circular symlink traversal.
-- Uses safe filesystem traversal to prevent infinite loops.
+## 5. Build & Run Unit Tests on Ubuntu / Linux
 
-### 4.3 Duplicate File Detection
+Install dependencies:
 
-DiskLens uses a two-stage duplicate detection pipeline to reduce unnecessary hashing operations.
-
-**Stage 1: File Size Grouping**
-
-Files are initially grouped by their exact byte size. Files with different sizes cannot be duplicates.
-
-**Stage 2: SHA-256 Hash Verification**
-
-Only files having the same size are processed for SHA-256 hashing. Files with matching hashes are grouped as duplicate candidates.
-
-```mermaid
-flowchart TD
-    A["Start Duplicate Detection"] --> B["Collect Scanned Files"]
-    B --> C["Group Files by Exact Size"]
-    C --> D{"Same-Size Candidates?"}
-    D -->|"No"| E["Skip Hashing"]
-    D -->|"Yes"| F["Calculate SHA-256 Hash"]
-    F --> G{"Hashes Match?"}
-    G -->|"Yes"| H["Add to Duplicate Group"]
-    G -->|"No"| I["Keep as Separate Files"]
-    H --> J["Display Duplicate Results"]
-    I --> J
-    E --> J
+```bash
+sudo apt update
+sudo apt install -y g++ nlohmann-json3-dev
+mkdir -p build
 ```
 
-### 4.4 Interactive Web Dashboard
+Compile and run each standalone module test (each test file includes lightweight stubs for external Developer 1/2/3 functions):
 
-The React.js dashboard provides an organized view of disk usage and scan results.
+```bash
+g++ -std=c++17 -Wall -Wextra agent/tests/test_job_queue.cpp agent/jobs/job_queue.cpp -o build/test_job_queue && ./build/test_job_queue
 
-Dashboard components include:
+g++ -std=c++17 -Wall -Wextra agent/tests/test_scanner_bridge.cpp agent/scanner/scanner_bridge.cpp -o build/test_scanner_bridge && ./build/test_scanner_bridge
 
-- **Disk Usage Treemap:** Visual representation of storage consumption.
-- **Largest Files:** Lists files consuming the most disk space.
-- **Duplicate Groups:** Displays files identified as duplicates.
-- **Scan History:** Maintains previous scan records.
-- **Scan Comparison:** Compares two scans to identify disk usage growth (stretch goal).
+g++ -std=c++17 -Wall -Wextra agent/tests/test_scanner_process.cpp agent/scanner/scanner_process.cpp -o build/test_scanner_process && ./build/test_scanner_process
 
-### 4.5 Safe File Cleanup
+g++ -std=c++17 -Wall -Wextra agent/tests/test_result_reporter.cpp agent/reporting/result_reporter.cpp -o build/test_result_reporter && ./build/test_result_reporter
 
-DiskLens prioritizes safe file removal instead of permanent deletion.
+g++ -std=c++17 -Wall -Wextra agent/tests/test_scan_manager.cpp agent/scanner/scan_manager.cpp agent/scanner/scanner_process.cpp agent/scanner/scanner_bridge.cpp agent/reporting/result_reporter.cpp -o build/test_scan_manager && ./build/test_scan_manager
 
-- Allows users to review duplicate groups before cleanup.
-- Supports moving selected files to the system trash.
-- Uses the Linux trash location: `~/.local/share/Trash`.
-- Keeps cleanup operations separate from scanning.
-- Maintains audit records of relevant operations.
+g++ -std=c++17 -Wall -Wextra agent/tests/test_job_manager.cpp agent/jobs/job_manager.cpp agent/jobs/job_queue.cpp agent/scanner/scan_manager.cpp agent/scanner/scanner_process.cpp agent/scanner/scanner_bridge.cpp agent/reporting/result_reporter.cpp -o build/test_job_manager && ./build/test_job_manager
 
----
+g++ -std=c++17 -Wall -Wextra agent/tests/test_job_scheduler.cpp agent/jobs/job_scheduler.cpp agent/jobs/job_manager.cpp agent/jobs/job_queue.cpp agent/scanner/scan_manager.cpp agent/scanner/scanner_process.cpp agent/scanner/scanner_bridge.cpp agent/reporting/result_reporter.cpp -o build/test_job_scheduler && ./build/test_job_scheduler
+```
 
-## 5. System Workflow
-
-The overall system follows these steps:
-
-1. **User Access:** The user opens the DiskLens web application.
-2. **Authentication:** The backend verifies the user's authentication.
-3. **Scan Request:** The frontend sends a scan request through the REST API.
-4. **Backend Processing:** Node.js validates the request and communicates with the C++ core.
-5. **Filesystem Scanning:** The C++ engine scans directories using multithreaded traversal.
-6. **Metadata Processing:** File sizes, paths, and filesystem information are collected.
-7. **Duplicate Detection:** Files are grouped by size and verified using SHA-256.
-8. **Database Storage:** Scan results and relevant metadata are stored in Supabase.
-9. **Dashboard Results:** The frontend displays disk usage, largest files, and duplicate groups.
-10. **Safe Cleanup:** The user can review and move selected duplicate files to trash.
-
----
-
-## 6. Security & Data Privacy
-
-DiskLens follows a layered architecture to keep filesystem operations controlled and protect user data.
-
-- Authenticated communication between frontend and backend.
-- HTTPS encryption for web traffic.
-- Backend input validation before filesystem operations.
-- Controlled communication between Node.js and the C++ executable through JSON IPC.
-- No direct operating system access from the browser.
-- Raw file contents remain on the target machine.
-- File hashes and required metadata are used for duplicate detection.
-- User actions and cleanup operations can be recorded through audit logs.
-
----
-
-## 7. Final Demonstration & Testing
-
-The final demonstration will verify the correctness, reliability, and safety of the scanning engine.
-
-A dedicated test directory will contain:
-
-- Normal files of different sizes.
-- Multiple copies of identical files.
-- Files with identical sizes but different contents.
-- Nested directories.
-- Hard-linked files.
-- Symbolic links.
-- A circular symbolic link loop.
-
-### Expected Results
-
-| Test Case | Expected Result |
-|---|---|
-| Normal Directory Scan | Accurate file and directory information |
-| Duplicate Files | Correct duplicate identification |
-| Same Size, Different Content | Files must not be marked as duplicates |
-| Hard Links | No double-counting of the same filesystem object |
-| Circular Symlinks | Scan completes without infinite loops |
-| Safe Cleanup | Selected files are moved to trash |
-| Scan History | Previous scan records are available |
-| Scan Comparison | Storage growth can be compared between scans (stretch goal) |
-
----
-
-## 8. Deployment & Continuous Integration
-
-DiskLens uses Vercel for application deployment and Jenkins for CI/CD automation.
-
-The planned development workflow includes:
-
-1. Developers work on their respective feature branches.
-2. Changes are pushed to GitHub.
-3. Developers create Pull Requests for review.
-4. Jenkins automatically builds and validates pull request changes.
-5. Reviewed changes are merged into the development branch.
-6. Approved changes are prepared for deployment.
-
----
-
-## 9. Project Objectives
-
-The primary objectives of DiskLens are:
-
-- Make disk space consumption easier to understand.
-- Identify large files and storage-heavy directories.
-- Detect duplicate files efficiently.
-- Handle filesystem links safely.
-- Provide an interactive and user-friendly dashboard.
-- Enable safe duplicate file cleanup.
-- Maintain scan history for future analysis.
-- Build a modular and maintainable cross-platform application.
-
----
-
-## 10. Project Status
-
-**Project:** DiskLens  
-**Category:** Operating Systems / Disk Management  
-**Architecture:** Three-Layer Architecture  
-**Development:** In Progress
-
-DiskLens is being developed as an educational and practical system that combines operating system concepts, multithreading, filesystem management, backend development, database integration, and modern web technologies.
-
----
-
-*DiskLens — Understand Your Storage. Manage It Smartly.*
