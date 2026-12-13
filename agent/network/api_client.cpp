@@ -1,0 +1,160 @@
+#include "external.hpp"
+#include "network.hpp"
+#include "security.hpp"
+
+#include <curl/curl.h>
+#include <memory>
+#include <mutex>
+
+namespace network {
+using namespace std;
+
+namespace {
+
+constexpr size_t kMaxResponseBytes = 5 * 1024 * 1024;
+
+mutex g_mutex;          // guards the three settings below
+string g_baseUrl;
+string g_caBundle;
+string g_token;
+
+size_t writeBody(char* data, size_t size, size_t count, void* out) {
+    auto* body = static_cast<string*>(out);
+    const size_t bytes = size * count;
+    if (body->size() + bytes > kMaxResponseBytes) return 0; // aborts the transfer
+    body->append(data, bytes);
+    return bytes;
+}
+
+bool hasLineBreak(const string& s) {
+    return s.find_first_of("\r\n") != string::npos;
+}
+
+// One curl handle per request, so threads never share a handle.
+HttpResponse request(const string& method, const string& endpoint,
+                     const string* jsonBody) {
+    HttpResponse response;
+    string baseUrl, caBundle, token;
+    {
+        lock_guard<mutex> lock(g_mutex);
+        baseUrl = g_baseUrl;
+        caBundle = g_caBundle;
+        token = g_token;
+    }
+
+    if (baseUrl.empty()) {
+        response.error = "client not initialized";
+        return response;
+    }
+    if (endpoint.empty() || endpoint[0] != '/' || hasLineBreak(endpoint)) {
+        response.error = "invalid endpoint";
+        return response;
+    }
+
+    unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+    if (!curl || !security::applyTlsSettings(curl.get(), caBundle)) {
+        response.error = "could not create a secure HTTP handle";
+        return response;
+    }
+
+    curl_slist* list = curl_slist_append(nullptr, "Accept: application/json");
+    if (jsonBody) list = curl_slist_append(list, "Content-Type: application/json");
+    if (!token.empty())
+        list = curl_slist_append(list, ("Authorization: Bearer " + token).c_str());
+    unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
+
+    const string url = baseUrl + endpoint;
+    curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, writeBody);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &response.body);
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
+
+    if (jsonBody) {
+        curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, jsonBody->c_str());
+        curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDSIZE_LARGE,
+                         static_cast<curl_off_t>(jsonBody->size()));
+        if (method != "POST")
+            curl_easy_setopt(curl.get(), CURLOPT_CUSTOMREQUEST, method.c_str());
+    }
+
+    const CURLcode code = curl_easy_perform(curl.get());
+    if (code != CURLE_OK) {
+        response.error = curl_easy_strerror(code);
+        response.body.clear();
+        return response;
+    }
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &response.status);
+    return response;
+}
+
+} // namespace
+
+bool initializeClient(const string& baseUrl, const string& caBundlePath) {
+    static once_flag once;
+    static CURLcode initResult = CURLE_FAILED_INIT;
+    call_once(once, [] { initResult = curl_global_init(CURL_GLOBAL_DEFAULT); });
+    if (initResult != CURLE_OK) {
+        logError("curl initialization failed");
+        return false;
+    }
+
+    string url = baseUrl;
+    while (!url.empty() && url.back() == '/') url.pop_back();
+    if (url.rfind("https://", 0) != 0 || url.size() <= 8 || hasLineBreak(url)) {
+        logSecurityEvent("backend URL rejected: only https:// is allowed");
+        return false;
+    }
+
+    lock_guard<mutex> lock(g_mutex);
+    g_baseUrl = url;
+    g_caBundle = caBundlePath;
+    g_token.clear();
+    return true;
+}
+
+void setAuthToken(const string& token) {
+    if (hasLineBreak(token)) {
+        logSecurityEvent("auth token rejected: contains a line break");
+        return;
+    }
+    lock_guard<mutex> lock(g_mutex);
+    g_token = token;
+}
+
+string getBaseUrl() {
+    lock_guard<mutex> lock(g_mutex);
+    return g_baseUrl;
+}
+
+string getCaBundlePath() {
+    lock_guard<mutex> lock(g_mutex);
+    return g_caBundle;
+}
+
+HttpResponse get(const string& endpoint) {
+    return request("GET", endpoint, nullptr);
+}
+
+HttpResponse post(const string& endpoint, const string& jsonBody) {
+    return request("POST", endpoint, &jsonBody);
+}
+
+HttpResponse put(const string& endpoint, const string& jsonBody) {
+    return request("PUT", endpoint, &jsonBody);
+}
+
+bool handleError(const HttpResponse& response) {
+    if (response.ok()) return false;
+    if (response.status == 0) {
+        logError("request failed: " + response.error);
+        return true;
+    }
+    // The body is not logged: it may contain credentials.
+    logError("backend returned HTTP " + to_string(response.status));
+    return response.status == 408 || response.status == 429 || response.status >= 500;
+}
+
+} // namespace network
