@@ -1,3 +1,5 @@
+#include "../common/declarations.cpp"
+
 #include <algorithm>
 #include <string>
 #include <unordered_map>

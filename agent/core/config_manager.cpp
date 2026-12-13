@@ -59,10 +59,19 @@ bool saveConfig(const std::string& path, const AgentConfig& config) {
     }
 
     try {
-        const Json data = {
+        Json data = {
             {"backendUrl", config.backendUrl},
             {"heartbeatIntervalSeconds", config.heartbeatIntervalSeconds},
             {"logDirectory", config.logDirectory}};
+        if (!config.scannerPath.empty()) {
+            data["scannerPath"] = config.scannerPath;
+        }
+        if (!config.scannerSha256.empty()) {
+            data["scannerSha256"] = config.scannerSha256;
+        }
+        if (!config.allowedScanRoots.empty()) {
+            data["allowedScanRoots"] = config.allowedScanRoots;
+        }
         const std::string text = data.dump(4);
 
         std::ofstream file(path, std::ios::trunc);
@@ -136,6 +145,36 @@ bool loadConfig(const std::string& path, AgentConfig& config) {
             return false;
         }
         loaded.logDirectory = data["logDirectory"].get<std::string>();
+    }
+    if (data.contains("scannerPath")) {
+        if (!data["scannerPath"].is_string()) {
+            logger::logError("Config: scannerPath must be text");
+            return false;
+        }
+        loaded.scannerPath = utility::trim(data["scannerPath"].get<std::string>());
+    }
+    if (data.contains("scannerSha256")) {
+        if (!data["scannerSha256"].is_string()) {
+            logger::logError("Config: scannerSha256 must be text");
+            return false;
+        }
+        loaded.scannerSha256 = utility::trim(data["scannerSha256"].get<std::string>());
+    }
+    if (data.contains("allowedScanRoots")) {
+        if (!data["allowedScanRoots"].is_array()) {
+            logger::logError("Config: allowedScanRoots must be an array");
+            return false;
+        }
+        for (const auto& item : data["allowedScanRoots"]) {
+            if (!item.is_string()) {
+                logger::logError("Config: allowedScanRoots entries must be text");
+                return false;
+            }
+            const std::string root = utility::trim(item.get<std::string>());
+            if (!root.empty()) {
+                loaded.allowedScanRoots.push_back(root);
+            }
+        }
     }
 
     if (!validateConfig(loaded)) return false;

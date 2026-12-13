@@ -1,12 +1,6 @@
+#include "../common/declarations.cpp"
+
 #include <string>
-
-namespace disklens::security {
-
-bool saveCredential(const std::string& key, const std::string& secret);
-bool getCredential(const std::string& key, std::string& out_secret);
-void clearCredentials();
-
-}
 
 namespace disklens::auth {
 

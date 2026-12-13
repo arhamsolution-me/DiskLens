@@ -1,3 +1,5 @@
+#include "../common/declarations.cpp"
+
 #include <iostream>
 #include <string>
 #include <vector>
@@ -6,30 +8,11 @@
 #include <algorithm>
 #include <nlohmann/json.hpp>
 
+namespace disklens::scanner {
+namespace {
+
 using namespace std;
 using json = nlohmann::json;
-
-// Developer 1 - Progress & Error Reporters
-extern void reportProgress(const string& jobId, int progress);
-extern void updateScanProgress(const string& jobId, int progress);
-extern void reportScannerError(const string& jobId, const string& message);
-
-// Developer 3 - Integrity Checker
-extern bool verifyExecutable(const string& executablePath);
-
-// Developer 4 - Scanner Process
-extern bool launchScanner(const string& executablePath, const vector<string>& args);
-extern int monitorScanner();
-extern bool terminateScanner();
-
-// Developer 4 - Scanner Bridge (sole Agent-to-Scanner communication channel)
-extern bool exchangeScanData(const string& command,
-                             const string& payload,
-                             string& outResponse);
-
-// Developer 4 - Result Reporter
-extern bool reportResults(const string& jobId, const vector<string>& fileRecords);
-extern bool reportCompleted(const string& jobId, const string& finalStatus);
 
 struct ScanManagerState {
     bool initialized = false;
@@ -44,11 +27,28 @@ struct ScanManagerState {
     chrono::steady_clock::time_point lastProgressPoll{};
 };
 
-static mutex scanManagerMutex;
-static ScanManagerState scanState;
+mutex scanManagerMutex;
+ScanManagerState scanState;
+
+}  // namespace
 
 bool initializeScanner(const string& scannerExecutablePath) {
-    if (scannerExecutablePath.empty() || !verifyExecutable(scannerExecutablePath)) {
+    const AgentConfig cfg = agent::getConfig();
+    if (scannerExecutablePath.empty() || cfg.scannerPath.empty() || cfg.scannerSha256.empty()) {
+        logger::logError("scan_manager: scannerPath or scannerSha256 missing in AgentConfig");
+        cerr << json({
+            {"module", "scan_manager"},
+            {"action", "initializeScanner"},
+            {"status", "error"},
+            {"message", "Scanner path or expected SHA-256 missing in AgentConfig"}
+        }).dump() << endl;
+        return false;
+    }
+    if (scannerExecutablePath != cfg.scannerPath) {
+        logger::logSecurityEvent("scan_manager: scannerExecutablePath does not match AgentConfig::scannerPath");
+        return false;
+    }
+    if (!security::verifyExecutable(cfg.scannerPath, cfg.scannerSha256)) {
         json errOut = {
             {"module", "scan_manager"},
             {"action", "initializeScanner"},
@@ -123,7 +123,7 @@ bool startScan(const string& jobId,
     string mode = scanMode.empty() ? "quick_scan" : scanMode;
     vector<string> args = {jobId, path, mode};
     if (!launchScanner(scanState.executablePath, args)) {
-        reportScannerError(jobId, "Failed to launch Scanner Engine process");
+        reporting::reportScannerError(jobId, "Failed to launch Scanner Engine process", "");
         return false;
     }
 
@@ -294,8 +294,8 @@ int getProgress(const string& jobId) {
     }
 
     if (!crashedJobId.empty()) {
-        reportScannerError(crashedJobId, "Scanner Engine crashed unexpectedly");
-        reportCompleted(crashedJobId, "failed");
+        reporting::reportScannerError(crashedJobId, "Scanner Engine crashed unexpectedly", "");
+        reporting::reportCompleted(crashedJobId, "failed");
         return -1;
     }
 
@@ -313,19 +313,27 @@ int getProgress(const string& jobId) {
             } catch (...) {
             }
         }
-        updateScanProgress(completedJobId, 100);
-        reportProgress(completedJobId, 100);
-        reportResults(completedJobId, records);
-        reportCompleted(completedJobId, "completed");
+        ScanProgress progressUpdate;
+        progressUpdate.jobId = completedJobId;
+        progressUpdate.percent = 100;
+        reporting::updateScanProgress(progressUpdate);
+        reporting::reportProgress("");
+        reporting::reportResults(completedJobId, records);
+        reporting::reportCompleted(completedJobId, "completed");
         string stopResp;
         exchangeScanData("STOP", completedJobId, stopResp);
         return 100;
     }
 
     if (shouldForwardProgress && progressToReturn >= 0) {
-        updateScanProgress(jobId, progressToReturn);
-        reportProgress(jobId, progressToReturn);
+        ScanProgress progressUpdate;
+        progressUpdate.jobId = jobId;
+        progressUpdate.percent = progressToReturn;
+        reporting::updateScanProgress(progressUpdate);
+        reporting::reportProgress("");
     }
 
     return progressToReturn;
 }
+
+}  // namespace disklens::scanner

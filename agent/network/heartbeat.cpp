@@ -17,7 +17,6 @@ std::mutex heartbeatMutex;
 std::condition_variable wakeUp;  // band karte waqt foran jagata hai
 bool stopRequested = false;
 std::string currentAgentId;
-std::string accessToken;
 std::atomic<bool> running{false};
 std::atomic<bool> serverReachable{true};
 
@@ -63,22 +62,19 @@ void stopHeartbeat() {
 bool isRunning() { return running; }
 
 void setAccessToken(const std::string& token) {
-    std::lock_guard<std::mutex> lock(heartbeatMutex);
-    accessToken = token;
+    api::setAuthToken(token);
 }
 
 bool sendHeartbeat() {
     std::string agentId;
-    std::string token;
     {
         std::lock_guard<std::mutex> lock(heartbeatMutex);
         agentId = currentAgentId;
-        token = accessToken;
     }
 
     const nlohmann::json body = {{"agentId", agentId}, {"status", "online"}};
     const HttpResponse response =
-        api::post("/api/agents/heartbeat", body.dump(), token);
+        api::post("/api/agents/heartbeat", body.dump(), "");
 
     serverReachable = response.status > 0 && response.status < 500;
     const bool ok = response.status >= 200 && response.status < 300;

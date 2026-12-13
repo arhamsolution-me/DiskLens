@@ -1,10 +1,9 @@
+#include "../common/declarations.cpp"
+
 #include <chrono>
 #include <string>
 
 namespace disklens::auth {
-
-bool retrieveCredential(std::string& out_credential);
-void deleteCredential();
 
 struct AuthTokenState {
     std::string access_token;
@@ -30,10 +29,10 @@ bool authenticateAgent() {
         return false;
     }
     auto& state = getAuthTokenState();
-    state.revoked = false;
-    state.access_token = "tok_" + credential.substr(0, 8) + "_session";
-    state.expires_at = std::chrono::system_clock::now() + std::chrono::minutes(15);
-    return true;
+    state.access_token.clear();
+    state.expires_at = {};
+    logger::logError("Auth: authenticateAgent not implemented");
+    return false;
 }
 
 bool refreshCredential() {

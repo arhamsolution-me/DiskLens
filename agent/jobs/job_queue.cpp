@@ -1,9 +1,14 @@
+#include "../common/declarations.cpp"
+
 #include <iostream>
 #include <string>
 #include <deque>
 #include <unordered_set>
 #include <mutex>
 #include <nlohmann/json.hpp>
+
+namespace disklens::jobs {
+namespace {
 
 using namespace std;
 using json = nlohmann::json;
@@ -15,9 +20,11 @@ struct QueueJob {
     string scanMode;
 };
 
-static deque<QueueJob> jobQueue;
-static unordered_set<string> queuedJobIds;
-static mutex queueMutex;
+deque<QueueJob> jobQueue;
+unordered_set<string> queuedJobIds;
+mutex queueMutex;
+
+}  // namespace
 
 bool addJob(const string& jobId,
             const string& command,
@@ -116,3 +123,5 @@ string getNextJob() {
     cout << jobData.dump() << endl;
     return jobData.dump();
 }
+
+}  // namespace disklens::jobs

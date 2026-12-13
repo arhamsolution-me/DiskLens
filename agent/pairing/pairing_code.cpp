@@ -1,3 +1,5 @@
+#include "../common/declarations.cpp"
+
 #include <chrono>
 #include <cctype>
 #include <random>
@@ -11,7 +13,7 @@ struct PairingCodeData {
     bool used = false;
 };
 
-std::string generatePairingCode(int length = 6, int ttl_seconds = 300) {
+std::string generatePairingCode(int length, int ttl_seconds) {
     static const char charset[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     static thread_local std::mt19937 rng{std::random_device{}()};
     std::uniform_int_distribution<std::size_t> dist(0, sizeof(charset) - 2);

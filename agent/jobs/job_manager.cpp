@@ -1,3 +1,5 @@
+#include "../common/declarations.cpp"
+
 #include <iostream>
 #include <string>
 #include <unordered_map>
@@ -5,45 +7,11 @@
 #include <cstdlib>
 #include <nlohmann/json.hpp>
 
+namespace disklens::jobs {
+namespace {
+
 using namespace std;
 using json = nlohmann::json;
-
-// Developer 1 - Error Reporter
-extern void reportError(const string& jobId, const string& message);
-
-// Developer 2 - Command Validator
-extern bool validateCommand(const string& command);
-extern bool isCommandAllowed(const string& command);
-extern void rejectCommand(const string& command, const string& reason);
-
-// Developer 2 - Path Validator
-extern bool validatePath(const string& path);
-extern bool preventPathTraversal(const string& path);
-extern bool validateScanScope(const string& path);
-
-// Developer 3 - API Client
-extern string get(const string& endpoint);
-
-// Developer 4 - Job Queue
-extern bool addJob(const string& jobId,
-                   const string& command,
-                   const string& path,
-                   const string& scanMode);
-extern bool removeJob(const string& jobId);
-extern string getNextJob();
-
-// Developer 4 - Scan Manager
-extern bool initializeScanner(const string& scannerExecutablePath);
-extern bool startScan(const string& jobId,
-                      const string& path,
-                      const string& scanMode);
-extern bool pauseScan(const string& jobId);
-extern bool stopScan(const string& jobId);
-extern int getProgress(const string& jobId);
-
-// Developer 4 - Result Reporter
-extern bool reportScanStarted(const string& jobId);
-extern bool reportCompleted(const string& jobId, const string& finalStatus);
 
 enum class JobStatus {
     QUEUED,
@@ -63,9 +31,43 @@ struct JobRecord {
     JobStatus status;
 };
 
-static mutex jobMutex;
-static unordered_map<string, JobRecord> jobStore;
-static string activeJobId;
+mutex jobMutex;
+unordered_map<string, JobRecord> jobStore;
+string activeJobId;
+
+bool isValidScanMode(const string& scanMode) {
+    return scanMode == "quick_scan" ||
+           scanMode == "custom_scan" ||
+           scanMode == "full_scan" ||
+           scanMode == "scheduled_scan";
+}
+
+bool mapScanCommand(const string& rawCommand, const string& scanMode, string& outCommand) {
+    if (!isValidScanMode(scanMode)) {
+        return false;
+    }
+    if (rawCommand.empty() || rawCommand == "scan") {
+        outCommand = (scanMode == "quick_scan") ? "QUICK_SCAN" : "CUSTOM_SCAN";
+        return true;
+    }
+    outCommand = rawCommand;
+    return true;
+}
+
+string defaultQuickScanPath() {
+#ifdef _WIN32
+    if (const char* userProfile = getenv("USERPROFILE"); userProfile != nullptr && userProfile[0] != '\0') {
+        return string(userProfile);
+    }
+#else
+    if (const char* homeEnv = getenv("HOME"); homeEnv != nullptr && homeEnv[0] != '\0') {
+        return string(homeEnv);
+    }
+#endif
+    return "";
+}
+
+}  // namespace
 
 bool createJob(const string& jobData) {
     json job;
@@ -73,91 +75,90 @@ bool createJob(const string& jobData) {
     try {
         job = json::parse(jobData);
     } catch (...) {
-        rejectCommand("", "Invalid job JSON data");
-        reportError("", "Invalid job JSON data");
+        security::rejectCommand("", "Invalid job JSON data");
+        reporting::reportError("", "Invalid job JSON data", "");
         return false;
     }
 
     if (!job.contains("jobId") || !job.contains("command") || !job.contains("scanMode")) {
-        rejectCommand("", "Required job fields are missing");
-        reportError("", "Required job fields are missing");
+        security::rejectCommand("", "Required job fields are missing");
+        reporting::reportError("", "Required job fields are missing", "");
+        return false;
+    }
+
+    const AgentConfig cfg = agent::getConfig();
+    if (cfg.scannerPath.empty() || cfg.scannerSha256.empty() || cfg.allowedScanRoots.empty()) {
+        logger::logError("JobManager: scannerPath, scannerSha256, or allowedScanRoots missing in AgentConfig");
+        security::rejectCommand("", "Agent scanner configuration is incomplete");
+        reporting::reportError("", "Agent scanner configuration is incomplete", "");
         return false;
     }
 
     string jobId;
-    string command;
+    string rawCommand;
     string path;
     string scanMode;
-    string scannerPath = "./build/disklens_scanner";
     bool userPermission = false;
 
     try {
         jobId = job["jobId"].get<string>();
-        command = job["command"].get<string>();
+        rawCommand = job["command"].get<string>();
         scanMode = job["scanMode"].get<string>();
 
         if (job.contains("path") && job["path"].is_string()) {
             path = job["path"].get<string>();
         }
-        if (job.contains("scannerPath") && job["scannerPath"].is_string()) {
-            scannerPath = job["scannerPath"].get<string>();
-        }
         if (job.contains("userPermission") && job["userPermission"].is_boolean()) {
             userPermission = job["userPermission"].get<bool>();
         }
     } catch (...) {
-        rejectCommand("", "Invalid job field types");
-        reportError("", "Invalid job field types");
+        security::rejectCommand("", "Invalid job field types");
+        reporting::reportError("", "Invalid job field types", "");
         return false;
     }
 
-    // Handle scan mode defaults for the 3 primary scan modes (quick_scan, custom_scan, full_scan)
+    if (!isValidScanMode(scanMode)) {
+        security::rejectCommand(rawCommand, "Invalid scan mode");
+        reporting::reportError(jobId, "Invalid scan mode", "");
+        return false;
+    }
+
+    string command;
+    if (!mapScanCommand(rawCommand, scanMode, command)) {
+        security::rejectCommand(rawCommand, "Invalid scan mode");
+        reporting::reportError(jobId, "Invalid scan mode", "");
+        return false;
+    }
+
     if (scanMode == "quick_scan" && path.empty()) {
-        const char* homeEnv = getenv("HOME");
-        path = (homeEnv != nullptr && homeEnv[0] != '\0') ? string(homeEnv) : "/home";
-    } else if (scanMode == "full_scan") {
-        if (!userPermission) {
-            rejectCommand(command, "Full scan requires user permission");
-            reportError(jobId, "Full scan requires user permission");
-            return false;
-        }
-        if (path.empty()) {
-            path = "/";
-        }
+        path = defaultQuickScanPath();
+    } else if (scanMode == "full_scan" && !userPermission) {
+        security::rejectCommand(command, "Full scan requires user permission");
+        reporting::reportError(jobId, "Full scan requires user permission", "");
+        return false;
     }
 
     if (jobId.empty() || command.empty() || path.empty() || scanMode.empty()) {
-        rejectCommand(command, "Empty job information");
-        reportError(jobId, "Empty job information");
+        security::rejectCommand(command, "Empty job information");
+        reporting::reportError(jobId, "Empty job information", "");
         return false;
     }
 
-    if (scanMode != "quick_scan" &&
-        scanMode != "custom_scan" &&
-        scanMode != "full_scan" &&
-        scanMode != "scheduled_scan") {
-        rejectCommand(command, "Invalid scan mode");
-        reportError(jobId, "Invalid scan mode");
+    if (!security::validateCommand(command) || !security::isCommandAllowed(command)) {
+        security::rejectCommand(command, "Command is not allowed");
+        reporting::reportError(jobId, "Command is not allowed", "");
         return false;
     }
 
-    if (!validateCommand(command) || !isCommandAllowed(command)) {
-        rejectCommand(command, "Command is not allowed");
-        reportError(jobId, "Command is not allowed");
+    if (!security::validatePath(path) || !security::preventPathTraversal(path)) {
+        security::rejectCommand(command, "Invalid or unsafe scan path");
+        reporting::reportError(jobId, "Invalid or unsafe scan path", "");
         return false;
     }
 
-    if (!validatePath(path) || !preventPathTraversal(path)) {
-        rejectCommand(command, "Invalid or unsafe scan path");
-        reportError(jobId, "Invalid or unsafe scan path");
-        return false;
-    }
-
-    // For custom_scan / quick_scan / scheduled_scan, validateScanScope blocks whole-PC paths;
-    // full_scan is allowed only when userPermission == true (verified above).
-    if (scanMode != "full_scan" && !validateScanScope(path)) {
-        rejectCommand(command, "Scan path is outside allowed scope");
-        reportError(jobId, "Scan path is outside allowed scope");
+    if (!security::validateScanScope(path, cfg.allowedScanRoots)) {
+        security::rejectCommand(command, "Scan path is outside allowed scope");
+        reporting::reportError(jobId, "Scan path is outside allowed scope", "");
         return false;
     }
 
@@ -165,8 +166,8 @@ bool createJob(const string& jobData) {
         lock_guard<mutex> lock(jobMutex);
 
         if (jobStore.find(jobId) != jobStore.end()) {
-            rejectCommand(command, "Duplicate job ID");
-            reportError(jobId, "Duplicate job ID");
+            security::rejectCommand(command, "Duplicate job ID");
+            reporting::reportError(jobId, "Duplicate job ID", "");
             return false;
         }
 
@@ -176,7 +177,7 @@ bool createJob(const string& jobData) {
 
         jobStore.emplace(
             jobId,
-            JobRecord{jobId, command, path, scanMode, scannerPath, JobStatus::QUEUED}
+            JobRecord{jobId, command, path, scanMode, cfg.scannerPath, JobStatus::QUEUED}
         );
     }
 
@@ -197,7 +198,7 @@ bool startJob() {
         if (!activeJobId.empty()) {
             string currentActive = activeJobId;
             lock.unlock();
-            int currentProgress = getProgress(currentActive);
+            int currentProgress = scanner::getProgress(currentActive);
             lock.lock();
 
             if (currentProgress >= 0 && currentProgress < 100) {
@@ -227,12 +228,26 @@ bool startJob() {
         }
     }
 
+    const AgentConfig cfg = agent::getConfig();
+    if (cfg.scannerPath.empty() || cfg.scannerSha256.empty() || cfg.allowedScanRoots.empty()) {
+        logger::logError("JobManager: scannerPath, scannerSha256, or allowedScanRoots missing in AgentConfig");
+        reporting::reportError("", "Agent scanner configuration is incomplete", "");
+        return false;
+    }
+
     // Prefer local queued job first; poll backend if local queue is empty
     string jobData = getNextJob();
     bool fromBackend = false;
 
     if (jobData.empty()) {
-        jobData = get("/api/agents/jobs/next");
+        const HttpResponse response = api::get("/api/agents/jobs/next", "");
+        if (response.status < 200 || response.status >= 300) {
+            logger::logError("JobManager: failed to fetch next job, HTTP status " +
+                             to_string(response.status));
+            reporting::reportError("", "Failed to fetch next job from backend", "");
+            return false;
+        }
+        jobData = response.body;
         fromBackend = true;
     }
 
@@ -249,10 +264,9 @@ bool startJob() {
 
     json job;
     string jobId;
-    string command = "scan";
+    string rawCommand;
     string path;
     string scanMode = "quick_scan";
-    string scannerPath;
     bool userPermission = false;
 
     try {
@@ -262,41 +276,43 @@ bool startJob() {
             path = job["path"].get<string>();
         }
         if (job.contains("command") && job["command"].is_string()) {
-            command = job["command"].get<string>();
+            rawCommand = job["command"].get<string>();
         }
         if (job.contains("scanMode") && job["scanMode"].is_string()) {
             scanMode = job["scanMode"].get<string>();
-        }
-        if (job.contains("scannerPath") && job["scannerPath"].is_string()) {
-            scannerPath = job["scannerPath"].get<string>();
         }
         if (job.contains("userPermission") && job["userPermission"].is_boolean()) {
             userPermission = job["userPermission"].get<bool>();
         }
     } catch (...) {
-        reportError("", "Invalid job data received");
+        reporting::reportError("", "Invalid job data received", "");
+        return false;
+    }
+
+    string command;
+    if (!mapScanCommand(rawCommand, scanMode, command)) {
+        security::rejectCommand(rawCommand, "Unknown scan mode");
+        reporting::reportError(jobId, "Unknown scan mode", "");
         return false;
     }
 
     if (scanMode == "quick_scan" && path.empty()) {
-        const char* homeEnv = getenv("HOME");
-        path = (homeEnv != nullptr && homeEnv[0] != '\0') ? string(homeEnv) : "/home";
-    } else if (scanMode == "full_scan" && path.empty()) {
-        path = "/";
+        path = defaultQuickScanPath();
     }
 
     // Validate backend-fetched jobs before executing
     if (fromBackend) {
         if (scanMode == "full_scan" && !userPermission) {
-            rejectCommand(command, "Full scan requires user permission");
-            reportError(jobId, "Full scan requires user permission");
+            security::rejectCommand(command, "Full scan requires user permission");
+            reporting::reportError(jobId, "Full scan requires user permission", "");
             return false;
         }
-        if (!validateCommand(command) || !isCommandAllowed(command) ||
-            !validatePath(path) || !preventPathTraversal(path) ||
-            (scanMode != "full_scan" && !validateScanScope(path))) {
-            rejectCommand(command, "Backend job failed validation");
-            reportError(jobId, "Backend job failed validation");
+        if (path.empty() ||
+            !security::validateCommand(command) || !security::isCommandAllowed(command) ||
+            !security::validatePath(path) || !security::preventPathTraversal(path) ||
+            !security::validateScanScope(path, cfg.allowedScanRoots)) {
+            security::rejectCommand(command, "Backend job failed validation");
+            reporting::reportError(jobId, "Backend job failed validation", "");
             return false;
         }
     }
@@ -308,37 +324,32 @@ bool startJob() {
         if (it == jobStore.end()) {
             jobStore.emplace(
                 jobId,
-                JobRecord{jobId, command, path, scanMode, scannerPath, JobStatus::QUEUED}
+                JobRecord{jobId, command, path, scanMode, cfg.scannerPath, JobStatus::QUEUED}
             );
             it = jobStore.find(jobId);
         } else if (it->second.status != JobStatus::QUEUED) {
             return false;
         }
 
-        if (scannerPath.empty()) {
-            scannerPath = it->second.scannerPath;
-        }
-        if (scannerPath.empty()) {
-            scannerPath = "./build/disklens_scanner";
-        }
+        it->second.scannerPath = cfg.scannerPath;
         activeJobId = jobId;
     }
 
-    if (!initializeScanner(scannerPath)) {
+    if (!scanner::initializeScanner(cfg.scannerPath)) {
         lock_guard<mutex> lock(jobMutex);
         jobStore[jobId].status = JobStatus::FAILED;
         activeJobId.clear();
-        reportError(jobId, "Scanner initialization failed");
-        reportCompleted(jobId, "failed");
+        reporting::reportError(jobId, "Scanner initialization failed", "");
+        reporting::reportCompleted(jobId, "failed");
         return false;
     }
 
-    if (!startScan(jobId, path, scanMode)) {
+    if (!scanner::startScan(jobId, path, scanMode)) {
         lock_guard<mutex> lock(jobMutex);
         jobStore[jobId].status = JobStatus::FAILED;
         activeJobId.clear();
-        reportError(jobId, "Failed to start scan");
-        reportCompleted(jobId, "failed");
+        reporting::reportError(jobId, "Failed to start scan", "");
+        reporting::reportCompleted(jobId, "failed");
         return false;
     }
 
@@ -347,7 +358,7 @@ bool startJob() {
         jobStore[jobId].status = JobStatus::RUNNING;
     }
 
-    reportScanStarted(jobId);
+    reporting::reportScanStarted(jobId);
 
     json okOut = {
         {"module", "job_manager"},
@@ -370,8 +381,8 @@ bool pauseJob(const string& jobId) {
         }
     }
 
-    if (!pauseScan(jobId)) {
-        reportError(jobId, "Failed to pause scan");
+    if (!scanner::pauseScan(jobId)) {
+        reporting::reportError(jobId, "Failed to pause scan", "");
         return false;
     }
 
@@ -411,8 +422,8 @@ bool resumeJob(const string& jobId) {
     }
 
     // Resume through scan_manager::startScan (resumes paused scan via scanner_bridge)
-    if (!startScan(jobId, scanPath, scanMode)) {
-        reportError(jobId, "Failed to resume scan");
+    if (!scanner::startScan(jobId, scanPath, scanMode)) {
+        reporting::reportError(jobId, "Failed to resume scan", "");
         return false;
     }
 
@@ -454,8 +465,8 @@ bool cancelJob(const string& jobId) {
     }
 
     if (currentStatus == JobStatus::RUNNING || currentStatus == JobStatus::PAUSED) {
-        if (!stopScan(jobId)) {
-            reportError(jobId, "Failed to stop scanner during cancel");
+        if (!scanner::stopScan(jobId)) {
+            reporting::reportError(jobId, "Failed to stop scanner during cancel", "");
             return false;
         }
     } else if (currentStatus == JobStatus::QUEUED) {
@@ -476,7 +487,7 @@ bool cancelJob(const string& jobId) {
         }
     }
 
-    reportCompleted(jobId, "cancelled");
+    reporting::reportCompleted(jobId, "cancelled");
 
     json okOut = {
         {"module", "job_manager"},
@@ -487,3 +498,5 @@ bool cancelJob(const string& jobId) {
     cout << okOut.dump() << endl;
     return true;
 }
+
+}  // namespace disklens::jobs

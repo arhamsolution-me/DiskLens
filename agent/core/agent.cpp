@@ -1,10 +1,12 @@
 #include "../common/declarations.cpp"
 
 #include <filesystem>
+#include <mutex>
 
 namespace disklens::agent {
 namespace {
 
+std::mutex configMutex;
 AgentConfig settings;
 std::string configFile;
 std::string dataFolder;
@@ -29,28 +31,33 @@ bool initialize(const std::string& configPath, const std::string& dataDirectory)
         return false;
     }
 
-    if (!config::loadConfig(configPath, settings)) {
+    AgentConfig loaded;
+    if (!config::loadConfig(configPath, loaded)) {
         logger::logError("Agent: initialization failed");
         state::setState(AgentState::Stopped);
         return false;
     }
 
-    std::string logDirectory = settings.logDirectory;
+    std::string logDirectory = loaded.logDirectory;
     const std::filesystem::path logPath(logDirectory);
     if (logPath.is_relative()) {
         logDirectory = (appHome / logPath).lexically_normal().string();
     }
 
     if (!logger::initialize(logDirectory) ||
-        !api::initializeClient(settings.backendUrl)) {
+        !api::initializeClient(loaded.backendUrl)) {
         logger::logError("Agent: initialization failed");
         state::setState(AgentState::Stopped);
         return false;
     }
 
-    configFile = configPath;
-    dataFolder = dataDirectory;
-    initialized = true;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        settings = loaded;
+        configFile = configPath;
+        dataFolder = dataDirectory;
+        initialized = true;
+    }
     return true;
 }
 
@@ -114,6 +121,11 @@ std::string getStatus() {
         case AgentState::ShuttingDown:  return "ShuttingDown";
     }
     return "Unknown";
+}
+
+AgentConfig getConfig() {
+    std::lock_guard<std::mutex> lock(configMutex);
+    return settings;
 }
 
 }  // namespace disklens::agent

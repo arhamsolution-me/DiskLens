@@ -1,3 +1,5 @@
+#include "../common/declarations.cpp"
+
 #include <iostream>
 #include <string>
 #include <vector>
@@ -14,11 +16,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+namespace disklens::scanner {
+namespace {
+
 using namespace std;
 using json = nlohmann::json;
-
-// Developer 3 - Integrity Checker
-extern bool verifyExecutable(const string& executablePath);
 
 struct ScannerProcessState {
     bool active = false;
@@ -29,8 +31,10 @@ struct ScannerProcessState {
     int stdoutReadFd = -1;
 };
 
-static mutex processMutex;
-static ScannerProcessState processState;
+mutex processMutex;
+ScannerProcessState processState;
+
+}  // namespace
 
 bool launchScanner(const string& executablePath, const vector<string>& args) {
     if (executablePath.empty() || executablePath.find("..") != string::npos) {
@@ -41,6 +45,16 @@ bool launchScanner(const string& executablePath, const vector<string>& args) {
             {"message", "Invalid executable path"}
         };
         cerr << errOut.dump() << endl;
+        return false;
+    }
+
+    const AgentConfig cfg = agent::getConfig();
+    if (cfg.scannerPath.empty() || cfg.scannerSha256.empty()) {
+        logger::logError("scanner_process: scannerPath or scannerSha256 missing in AgentConfig");
+        return false;
+    }
+    if (executablePath != cfg.scannerPath) {
+        logger::logSecurityEvent("scanner_process: executablePath does not match AgentConfig::scannerPath");
         return false;
     }
 
@@ -58,7 +72,7 @@ bool launchScanner(const string& executablePath, const vector<string>& args) {
     }
 
     // Verify executable integrity via Developer 3
-    if (!verifyExecutable(executablePath)) {
+    if (!security::verifyExecutable(cfg.scannerPath, cfg.scannerSha256)) {
         json errOut = {
             {"module", "scanner_process"},
             {"action", "launchScanner"},
@@ -254,3 +268,5 @@ bool terminateScanner() {
     cout << okOut.dump() << endl;
     return terminated;
 }
+
+}  // namespace disklens::scanner

@@ -1,3 +1,5 @@
+#include "../common/declarations.cpp"
+
 #include <iostream>
 #include <string>
 #include <vector>
@@ -8,14 +10,11 @@
 #include <cctype>
 #include <nlohmann/json.hpp>
 
+namespace disklens::reporting {
+namespace {
+
 using namespace std;
 using json = nlohmann::json;
-
-// Developer 1 - Error Reporter
-extern void reportError(const string& jobId, const string& message);
-
-// Developer 3 - API Client
-extern bool post(const string& endpoint, const string& jsonPayload);
 
 struct PendingReport {
     string jobId;
@@ -26,8 +25,15 @@ struct PendingReport {
     chrono::steady_clock::time_point nextRetryAt{};
 };
 
-static deque<PendingReport> pendingReports;
-static mutex reporterMutex;
+deque<PendingReport> pendingReports;
+mutex reporterMutex;
+
+bool postJson(const string& endpoint, const string& payload) {
+    const HttpResponse resp = api::post(endpoint, payload, "");
+    return resp.status >= 200 && resp.status < 300;
+}
+
+}  // namespace
 
 bool reportScanStarted(const string& jobId) {
     if (jobId.empty()) {
@@ -44,13 +50,13 @@ bool reportScanStarted(const string& jobId) {
 
     lock_guard<mutex> lock(reporterMutex);
 
-    if (!post(endpoint, payload)) {
+    if (!postJson(endpoint, payload)) {
         PendingReport item{
             jobId, endpoint, payload, 1, 1000,
             chrono::steady_clock::now() + chrono::milliseconds(1000)
         };
         pendingReports.push_back(item);
-        reportError(jobId, "Failed to report scan started; queued for retry");
+        reportError(jobId, "Failed to report scan started; queued for retry", "");
         cerr << json({{"module", "result_reporter"}, {"action", "reportScanStarted"}, {"status", "queued_retry"}, {"jobId", jobId}}).dump() << endl;
         return false;
     }
@@ -79,7 +85,7 @@ bool reportResults(const string& jobId, const vector<string>& fileRecords) {
             lower.find("\"token\"") != string::npos ||
             lower.find("\"credential\"") != string::npos ||
             lower.find("content=") != string::npos) {
-            reportError(jobId, "Blocked disallowed content or credential field in scan results");
+            reportError(jobId, "Blocked disallowed content or credential field in scan results", "");
             return false;
         }
 
@@ -116,7 +122,7 @@ bool reportResults(const string& jobId, const vector<string>& fileRecords) {
     while (!pendingReports.empty()) {
         PendingReport pending = pendingReports.front();
         pendingReports.pop_front();
-        if (now >= pending.nextRetryAt && post(pending.endpoint, pending.payload)) {
+        if (now >= pending.nextRetryAt && postJson(pending.endpoint, pending.payload)) {
             continue;
         }
         if (now >= pending.nextRetryAt) {
@@ -128,13 +134,13 @@ bool reportResults(const string& jobId, const vector<string>& fileRecords) {
     }
     pendingReports = move(remaining);
 
-    if (!post(endpoint, payload)) {
+    if (!postJson(endpoint, payload)) {
         PendingReport item{
             jobId, endpoint, payload, 1, 1000,
             chrono::steady_clock::now() + chrono::milliseconds(1000)
         };
         pendingReports.push_back(item);
-        reportError(jobId, "Failed to post scan results; queued for retry");
+        reportError(jobId, "Failed to post scan results; queued for retry", "");
         cerr << json({{"module", "result_reporter"}, {"action", "reportResults"}, {"status", "queued_retry"}, {"jobId", jobId}}).dump() << endl;
         return false;
     }
@@ -174,7 +180,7 @@ bool reportCompleted(const string& jobId, const string& finalStatus) {
     while (!pendingReports.empty()) {
         PendingReport pending = pendingReports.front();
         pendingReports.pop_front();
-        if (now >= pending.nextRetryAt && post(pending.endpoint, pending.payload)) {
+        if (now >= pending.nextRetryAt && postJson(pending.endpoint, pending.payload)) {
             continue;
         }
         if (now >= pending.nextRetryAt) {
@@ -186,13 +192,13 @@ bool reportCompleted(const string& jobId, const string& finalStatus) {
     }
     pendingReports = move(remaining);
 
-    if (!post(endpoint, payload)) {
+    if (!postJson(endpoint, payload)) {
         PendingReport item{
             jobId, endpoint, payload, 1, 1000,
             chrono::steady_clock::now() + chrono::milliseconds(1000)
         };
         pendingReports.push_back(item);
-        reportError(jobId, "Failed to report job completion; queued for retry");
+        reportError(jobId, "Failed to report job completion; queued for retry", "");
         cerr << json({{"module", "result_reporter"}, {"action", "reportCompleted"}, {"status", "queued_retry"}, {"jobId", jobId}}).dump() << endl;
         return false;
     }
@@ -200,3 +206,5 @@ bool reportCompleted(const string& jobId, const string& finalStatus) {
     cout << payload << endl;
     return true;
 }
+
+}  // namespace disklens::reporting

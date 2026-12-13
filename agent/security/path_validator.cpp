@@ -1,5 +1,4 @@
-#include "external.hpp"
-#include "security.hpp"
+#include "../common/declarations.cpp"
 
 #include <algorithm>
 #include <cctype>
@@ -8,12 +7,18 @@
 #include <system_error>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #endif
 
 namespace fs = std::filesystem;
 
-namespace security {
+namespace disklens::security {
 namespace {
 
 std::string normalized(const fs::path& part) {
@@ -77,7 +82,7 @@ bool preventPathTraversal(const std::string& path) {
         size_t end = path.find_first_of("/\\", start);
         if (end == std::string::npos) end = path.size();
         if (path.compare(start, end - start, "..") == 0) {
-            logSecurityEvent("path traversal rejected");
+            logger::logSecurityEvent("path traversal rejected");
             return false;
         }
         start = end + 1;
@@ -99,18 +104,22 @@ bool validatePath(const std::string& path) {
 }
 
 bool validateScanScope(const std::string& path, const std::vector<std::string>& allowedRoots) {
+    if (allowedRoots.empty()) {
+        logger::logSecurityEvent("scan path rejected: allowedScanRoots is empty");
+        return false;
+    }
     if (!preventPathTraversal(path) || !validatePath(path)) return false;
 
     std::error_code error;
     const fs::path target = fs::canonical(fs::u8path(path), error);  // resolves symlinks on Linux
     if (error || hasWindowsLink(fs::u8path(path))) {
-        logSecurityEvent("scan path rejected: unresolved path or link");
+        logger::logSecurityEvent("scan path rejected: unresolved path or link");
         return false;
     }
 
     for (const auto& blocked : blockedLocations()) {
         if (isInside(target, blocked)) {
-            logSecurityEvent("scan path rejected: system location");
+            logger::logSecurityEvent("scan path rejected: system location");
             return false;
         }
     }
@@ -119,8 +128,8 @@ bool validateScanScope(const std::string& path, const std::vector<std::string>& 
         const fs::path root = fs::canonical(fs::u8path(rootText), error);
         if (!error && isInside(target, root)) return true;
     }
-    logSecurityEvent("scan path rejected: outside allowed folders");
+    logger::logSecurityEvent("scan path rejected: outside allowed folders");
     return false;
 }
 
-} // namespace security
+} // namespace disklens::security

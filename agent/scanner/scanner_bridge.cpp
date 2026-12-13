@@ -1,3 +1,5 @@
+#include "../common/declarations.cpp"
+
 #include <iostream>
 #include <string>
 #include <mutex>
@@ -9,6 +11,9 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
+
+namespace disklens::scanner {
+namespace {
 
 using namespace std;
 using json = nlohmann::json;
@@ -23,8 +28,10 @@ struct BridgeState {
     string ipcPipePath;
 };
 
-static mutex bridgeMutex;
-static BridgeState bridgeState;
+mutex bridgeMutex;
+BridgeState bridgeState;
+
+}  // namespace
 
 bool exchangeScanData(const string& command,
                       const string& payload,
@@ -193,26 +200,26 @@ bool exchangeScanData(const string& command,
     }
 
     if (cmd == "PROGRESS") {
-        if (bridgeState.running && !bridgeState.paused && bridgeState.progressPercent < 100) {
-            bridgeState.progressPercent = min(100, bridgeState.progressPercent + 10);
-        }
+        logger::logWarning("scanner_bridge: PROGRESS not implemented");
         outResponse = json({
-            {"status", "ok"},
-            {"command", "PROGRESS"},
-            {"progress", bridgeState.progressPercent}
+            {"status", "error"},
+            {"code", "NOT_IMPLEMENTED"},
+            {"message", "not implemented"}
         }).dump();
-        return true;
+        return false;
     }
 
     if (cmd == "RESULTS") {
+        logger::logWarning("scanner_bridge: RESULTS not implemented");
         outResponse = json({
-            {"status", "ok"},
-            {"command", "RESULTS"},
-            {"jobId", bridgeState.activeJobId},
-            {"records", json::array()}
+            {"status", "error"},
+            {"code", "NOT_IMPLEMENTED"},
+            {"message", "not implemented"}
         }).dump();
-        return true;
+        return false;
     }
 
     return false;
 }
+
+}  // namespace disklens::scanner

@@ -1,6 +1,5 @@
 // Requires OpenSSL (link with -lcrypto).
-#include "external.hpp"
-#include "security.hpp"
+#include "../common/declarations.cpp"
 
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -16,7 +15,7 @@
 
 namespace fs = std::filesystem;
 
-namespace security {
+namespace disklens::security {
 namespace {
 
 using DigestContext = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
@@ -59,32 +58,40 @@ std::string sha256Hex(const std::string& filePath) {
 // expectedSha256Hex must come from a trusted source (compiled into the agent),
 // not from a file the user or an attacker can edit.
 bool checkFileIntegrity(const std::string& filePath, const std::string& expectedSha256Hex) {
+    if (expectedSha256Hex.empty()) {
+        logger::logSecurityEvent("integrity check rejected: expected SHA-256 is empty");
+        return false;
+    }
     std::string expected = expectedSha256Hex;
     std::transform(expected.begin(), expected.end(), expected.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     const std::string actual = sha256Hex(filePath);
     if (actual.empty()) {
-        logError("integrity check: cannot read file");
+        logger::logError("integrity check: cannot read file");
         return false;
     }
     if (actual != expected) {
-        logSecurityEvent("integrity check failed: hash mismatch");
+        logger::logSecurityEvent("integrity check failed: hash mismatch");
         return false;
     }
     return true;
 }
 
 bool verifyExecutable(const std::string& exePath, const std::string& expectedSha256Hex) {
+    if (exePath.empty() || expectedSha256Hex.empty()) {
+        logger::logSecurityEvent("executable rejected: missing path or expected SHA-256");
+        return false;
+    }
     std::error_code error;
     const fs::file_status status = fs::symlink_status(fs::u8path(exePath), error);
     if (error || !fs::is_regular_file(status)) {
-        logSecurityEvent("executable rejected: missing, a link, or not a regular file");
+        logger::logSecurityEvent("executable rejected: missing, a link, or not a regular file");
         return false;
     }
 #ifndef _WIN32
     const auto anyExec = fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec;
     if ((status.permissions() & anyExec) == fs::perms::none) {
-        logError("scanner file is not executable");
+        logger::logError("scanner file is not executable");
         return false;
     }
 #endif
@@ -113,8 +120,8 @@ bool verifyPackage(const std::string& packagePath, const std::string& signatureP
         EVP_DigestVerifyFinal(context.get(),
                               reinterpret_cast<const unsigned char*>(signature.data()),
                               signature.size()) == 1;
-    if (!valid) logSecurityEvent("package signature verification failed");
+    if (!valid) logger::logSecurityEvent("package signature verification failed");
     return valid;
 }
 
-} // namespace security
+} // namespace disklens::security

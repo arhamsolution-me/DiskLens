@@ -1,12 +1,14 @@
-#include "external.hpp"
-#include "network.hpp"
-#include "security.hpp"
+#include "../common/declarations.cpp"
 
 #include <curl/curl.h>
 #include <memory>
 #include <mutex>
 
-namespace network {
+namespace disklens::security {
+bool applyTlsSettings(CURL* curl, const std::string& caBundlePath);
+}
+
+namespace disklens::api {
 using namespace std;
 
 namespace {
@@ -17,6 +19,10 @@ mutex g_mutex;          // guards the three settings below
 string g_baseUrl;
 string g_caBundle;
 string g_token;
+
+bool isOk(const HttpResponse& response) {
+    return response.status >= 200 && response.status < 300;
+}
 
 size_t writeBody(char* data, size_t size, size_t count, void* out) {
     auto* body = static_cast<string*>(out);
@@ -32,15 +38,17 @@ bool hasLineBreak(const string& s) {
 
 // One curl handle per request, so threads never share a handle.
 HttpResponse request(const string& method, const string& endpoint,
-                     const string* jsonBody) {
+                     const string* jsonBody, const string& tokenOverride) {
     HttpResponse response;
-    string baseUrl, caBundle, token;
+    string baseUrl, caBundle, storedToken;
     {
         lock_guard<mutex> lock(g_mutex);
         baseUrl = g_baseUrl;
         caBundle = g_caBundle;
-        token = g_token;
+        storedToken = g_token;
     }
+
+    const string token = !tokenOverride.empty() ? tokenOverride : storedToken;
 
     if (baseUrl.empty()) {
         response.error = "client not initialized";
@@ -48,6 +56,11 @@ HttpResponse request(const string& method, const string& endpoint,
     }
     if (endpoint.empty() || endpoint[0] != '/' || hasLineBreak(endpoint)) {
         response.error = "invalid endpoint";
+        return response;
+    }
+    if (hasLineBreak(token)) {
+        logger::logSecurityEvent("auth token rejected: contains a line break");
+        response.error = "invalid auth token";
         return response;
     }
 
@@ -86,25 +99,31 @@ HttpResponse request(const string& method, const string& endpoint,
         response.body.clear();
         return response;
     }
-    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &response.status);
+    long httpStatus = 0;
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &httpStatus);
+    response.status = static_cast<int>(httpStatus);
     return response;
 }
 
 } // namespace
+
+bool initializeClient(const string& baseUrl) {
+    return initializeClient(baseUrl, "");
+}
 
 bool initializeClient(const string& baseUrl, const string& caBundlePath) {
     static once_flag once;
     static CURLcode initResult = CURLE_FAILED_INIT;
     call_once(once, [] { initResult = curl_global_init(CURL_GLOBAL_DEFAULT); });
     if (initResult != CURLE_OK) {
-        logError("curl initialization failed");
+        logger::logError("curl initialization failed");
         return false;
     }
 
     string url = baseUrl;
     while (!url.empty() && url.back() == '/') url.pop_back();
     if (url.rfind("https://", 0) != 0 || url.size() <= 8 || hasLineBreak(url)) {
-        logSecurityEvent("backend URL rejected: only https:// is allowed");
+        logger::logSecurityEvent("backend URL rejected: only https:// is allowed");
         return false;
     }
 
@@ -117,7 +136,7 @@ bool initializeClient(const string& baseUrl, const string& caBundlePath) {
 
 void setAuthToken(const string& token) {
     if (hasLineBreak(token)) {
-        logSecurityEvent("auth token rejected: contains a line break");
+        logger::logSecurityEvent("auth token rejected: contains a line break");
         return;
     }
     lock_guard<mutex> lock(g_mutex);
@@ -134,27 +153,27 @@ string getCaBundlePath() {
     return g_caBundle;
 }
 
-HttpResponse get(const string& endpoint) {
-    return request("GET", endpoint, nullptr);
+HttpResponse get(const string& path, const string& token) {
+    return request("GET", path, nullptr, token);
 }
 
-HttpResponse post(const string& endpoint, const string& jsonBody) {
-    return request("POST", endpoint, &jsonBody);
+HttpResponse post(const string& path, const string& body, const string& token) {
+    return request("POST", path, &body, token);
 }
 
-HttpResponse put(const string& endpoint, const string& jsonBody) {
-    return request("PUT", endpoint, &jsonBody);
+HttpResponse put(const string& path, const string& body, const string& token) {
+    return request("PUT", path, &body, token);
 }
 
 bool handleError(const HttpResponse& response) {
-    if (response.ok()) return false;
+    if (isOk(response)) return false;
     if (response.status == 0) {
-        logError("request failed: " + response.error);
+        logger::logError("request failed: " + response.error);
         return true;
     }
     // The body is not logged: it may contain credentials.
-    logError("backend returned HTTP " + to_string(response.status));
+    logger::logError("backend returned HTTP " + to_string(response.status));
     return response.status == 408 || response.status == 429 || response.status >= 500;
 }
 
-} // namespace network
+} // namespace disklens::api

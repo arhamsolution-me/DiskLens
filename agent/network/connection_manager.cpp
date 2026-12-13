@@ -1,12 +1,11 @@
-#include "external.hpp"
-#include "network.hpp"
+#include "../common/declarations.cpp"
 
 #include <algorithm>
 #include <condition_variable>
 #include <mutex>
 #include <random>
 
-namespace network {
+namespace disklens::network {
 namespace {
 
 std::mutex g_mutex;
@@ -29,12 +28,12 @@ std::chrono::milliseconds withJitter(std::chrono::milliseconds delay) {
 } // namespace
 
 bool handleConnectionLoss(const RetryPolicy& policy) {
-    logWarning("connection lost, retrying");
+    logger::logWarning("connection lost, retrying");
     disconnect();
     auto delay = policy.initialDelay;
     while (!waitOrStop(withJitter(delay))) {
-        if (reconnect() && checkServerStatus()) {   // checkServerStatus: Developer 1
-            logInfo("connection restored");
+        if (reconnect() && heartbeat::checkServerStatus()) {
+            logger::logInfo("connection restored");
             return true;
         }
         disconnect();
@@ -46,7 +45,7 @@ bool handleConnectionLoss(const RetryPolicy& policy) {
 void manageConnection(const RetryPolicy& policy) {
     if (!isConnected() && !connect() && !handleConnectionLoss(policy)) return;
     while (!waitOrStop(policy.checkInterval)) {
-        if (isConnected() && checkServerStatus()) continue;
+        if (isConnected() && heartbeat::checkServerStatus()) continue;
         if (!handleConnectionLoss(policy)) break;
     }
     disconnect();
@@ -65,4 +64,4 @@ void resetConnectionManager() {
     g_stop = false;
 }
 
-} // namespace network
+} // namespace disklens::network

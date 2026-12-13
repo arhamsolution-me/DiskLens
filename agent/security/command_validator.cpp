@@ -1,3 +1,5 @@
+#include "../common/declarations.cpp"
+
 #include <string>
 #include <unordered_set>
 
@@ -16,8 +18,7 @@ bool isCommandAllowed(const std::string& command) {
 }
 
 void rejectCommand(const std::string& command, const std::string& reason) {
-    (void)command;
-    (void)reason;
+    logger::logSecurityEvent("Rejected command '" + command + "': " + reason);
 }
 
 bool validateCommand(const std::string& command) {

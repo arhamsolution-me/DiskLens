@@ -4,8 +4,10 @@
 #ifndef DISKLENS_DECLARATIONS_CPP
 #define DISKLENS_DECLARATIONS_CPP
 
+#include <chrono>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace disklens {
 
@@ -23,6 +25,9 @@ struct AgentConfig {
     std::string backendUrl;
     int heartbeatIntervalSeconds = 0;
     std::string logDirectory;
+    std::string scannerPath;
+    std::string scannerSha256;
+    std::vector<std::string> allowedScanRoots;
 };
 
 struct DeviceInfo {
@@ -99,6 +104,7 @@ namespace disklens {
 struct HttpResponse {
     int status = 0;
     std::string body;
+    std::string error;
 };
 
 struct RegistrationResult {
@@ -109,15 +115,43 @@ struct RegistrationResult {
 
 }  // namespace disklens
 
-// ----- api_client.cpp (Developer 3) - PROPOSED, un se confirm karein -----
+// ----- api_client.cpp / mock_api_client.cpp -----
 namespace disklens::api {
 
 bool initializeClient(const std::string& baseUrl);
+bool initializeClient(const std::string& baseUrl, const std::string& caBundlePath);
+void setAuthToken(const std::string& token);
+std::string getBaseUrl();
+std::string getCaBundlePath();
 HttpResponse get(const std::string& path, const std::string& token);
 HttpResponse post(const std::string& path, const std::string& body,
                   const std::string& token);
+HttpResponse put(const std::string& path, const std::string& body,
+                 const std::string& token);
+bool handleError(const HttpResponse& response);
 
 }  // namespace disklens::api
+
+// ----- communication.cpp / connection_manager.cpp -----
+namespace disklens::network {
+
+struct RetryPolicy {
+    std::chrono::milliseconds checkInterval{30000};
+    std::chrono::milliseconds initialDelay{1000};
+    std::chrono::milliseconds maxDelay{60000};
+};
+
+bool connect();
+void disconnect();
+bool reconnect();
+bool isConnected();
+HttpResponse sendMessage(const std::string& endpoint, const std::string& jsonBody);
+void manageConnection(const RetryPolicy& policy = RetryPolicy{});
+bool handleConnectionLoss(const RetryPolicy& policy = RetryPolicy{});
+void stopConnectionManager();
+void resetConnectionManager();
+
+}  // namespace disklens::network
 
 // ----- device_info.cpp -----
 namespace disklens::device {
@@ -150,7 +184,7 @@ bool checkServerStatus();  // pichli request par server ne jawab diya?
 
 }  // namespace disklens::heartbeat
 
-// ----- progress_reporter.cpp / error_reporter.cpp -----
+// ----- progress_reporter.cpp / error_reporter.cpp / result_reporter.cpp -----
 namespace disklens::reporting {
 
 void updateScanProgress(const ScanProgress& progress);
@@ -159,6 +193,9 @@ bool reportError(const std::string& jobId, const std::string& message,
                  const std::string& token);
 bool reportScannerError(const std::string& jobId, const std::string& message,
                         const std::string& token);
+bool reportScanStarted(const std::string& jobId);
+bool reportResults(const std::string& jobId, const std::vector<std::string>& fileRecords);
+bool reportCompleted(const std::string& jobId, const std::string& finalStatus);
 
 }  // namespace disklens::reporting
 
@@ -171,6 +208,7 @@ void stop();
 bool restart();
 std::string getStatus();
 bool registerWithCode(const std::string& pairingCode);
+AgentConfig getConfig();
 
 }  // namespace disklens::agent
 
@@ -184,5 +222,127 @@ bool shutdownRequested();
 bool checkHealth();
 
 }  // namespace disklens::lifecycle
+
+// ----- security/ (Developer 2 & Developer 3) -----
+namespace disklens::security {
+
+bool isCommandAllowed(const std::string& command);
+void rejectCommand(const std::string& command, const std::string& reason);
+bool validateCommand(const std::string& command);
+
+bool saveCredential(const std::string& key, const std::string& secret);
+bool getCredential(const std::string& key, std::string& out_secret);
+void clearCredentials();
+
+bool checkPermission(const std::string& permission_name);
+bool grantPermission(const std::string& permission_name);
+void revokePermission(const std::string& permission_name);
+
+bool validatePath(const std::string& path);
+bool preventPathTraversal(const std::string& path);
+bool validateScanScope(const std::string& path, const std::vector<std::string>& allowedRoots);
+
+bool checkFileIntegrity(const std::string& filePath, const std::string& expectedSha256Hex);
+bool verifyExecutable(const std::string& exePath, const std::string& expectedSha256Hex);
+bool verifyPackage(const std::string& packagePath, const std::string& signaturePath,
+                   const std::string& publicKeyPem);
+
+bool validateCertificate(const std::string& url, const std::string& caBundlePath = "");
+bool validateConnection(const std::string& url, const std::string& caBundlePath = "");
+
+}  // namespace disklens::security
+
+// ----- authentication/ (Developer 2) -----
+namespace disklens::auth {
+
+struct AgentSession {
+    std::string session_id;
+    std::string token_ref;
+    std::chrono::system_clock::time_point expires_at{};
+    bool active = false;
+};
+
+bool validateCredential(const std::string& credential);
+bool authenticateAgent();
+bool refreshCredential();
+void revokeCredential();
+
+bool storeCredential(const std::string& credential);
+bool retrieveCredential(std::string& out_credential);
+void deleteCredential();
+
+bool createSession(const std::string& session_id, const std::string& token_ref,
+                   int ttl_seconds = 900);
+bool getSession(AgentSession& out_session);
+void expireSession();
+void logout();
+
+}  // namespace disklens::auth
+
+// ----- pairing/ (Developer 2) -----
+namespace disklens::pairing {
+
+enum class ApprovalStatus {
+    Pending,
+    Approved,
+    Rejected
+};
+
+void requestApproval(const std::string& device_id);
+bool approvePairing(const std::string& issued_credential);
+void rejectPairing();
+ApprovalStatus getApprovalStatus();
+
+std::string generatePairingCode(int length = 6, int ttl_seconds = 300);
+bool validatePairingCode(const std::string& code);
+bool checkExpiry(const std::chrono::system_clock::time_point& expires_at);
+
+std::string requestPairing();
+bool submitPairingCode(const std::string& code, const std::string& enrollment_token);
+bool verifyPairingCode();
+void cancelPairing();
+
+}  // namespace disklens::pairing
+
+// ----- jobs/ (Developer 4) -----
+namespace disklens::jobs {
+
+bool createJob(const std::string& jobData);
+bool startJob();
+bool pauseJob(const std::string& jobId);
+bool resumeJob(const std::string& jobId);
+bool cancelJob(const std::string& jobId);
+
+bool addJob(const std::string& jobId, const std::string& command,
+            const std::string& path, const std::string& scanMode);
+bool removeJob(const std::string& jobId);
+std::string getNextJob();
+
+bool scheduleJob(const std::string& jobId, const std::string& command,
+                 const std::string& path, const std::string& scanMode,
+                 const std::string& scheduledAt);
+bool executeScheduledJob();
+
+}  // namespace disklens::jobs
+
+// ----- scanner/ (Developer 4) -----
+namespace disklens::scanner {
+
+bool initializeScanner(const std::string& scannerExecutablePath);
+bool startScan(const std::string& jobId, const std::string& path,
+               const std::string& scanMode);
+bool pauseScan(const std::string& jobId);
+bool stopScan(const std::string& jobId);
+int getProgress(const std::string& jobId);
+
+bool launchScanner(const std::string& executablePath,
+                   const std::vector<std::string>& args);
+int monitorScanner();
+bool terminateScanner();
+
+bool exchangeScanData(const std::string& command, const std::string& payload,
+                      std::string& outResponse);
+
+}  // namespace disklens::scanner
 
 #endif

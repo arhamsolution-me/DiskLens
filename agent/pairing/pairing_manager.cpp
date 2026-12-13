@@ -1,11 +1,9 @@
+#include "../common/declarations.cpp"
+
 #include <chrono>
 #include <string>
 
 namespace disklens::pairing {
-
-std::string generatePairingCode(int length, int ttl_seconds);
-bool validatePairingCode(const std::string& code);
-bool checkExpiry(const std::chrono::system_clock::time_point& expires_at);
 
 struct PairingSessionState {
     std::string active_code;
@@ -47,7 +45,11 @@ bool verifyPairingCode() {
     if (state.cancelled || !state.code_submitted || checkExpiry(state.expires_at)) {
         return false;
     }
-    return state.code_claimed;
+    if (!state.code_claimed) {
+        logger::logWarning("Pairing: backend verification not implemented");
+        return false;
+    }
+    return true;
 }
 
 void cancelPairing() {

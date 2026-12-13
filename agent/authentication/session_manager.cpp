@@ -1,21 +1,16 @@
+#include "../common/declarations.cpp"
+
 #include <chrono>
 #include <string>
 
 namespace disklens::auth {
-
-struct AgentSession {
-    std::string session_id;
-    std::string token_ref;
-    std::chrono::system_clock::time_point expires_at{};
-    bool active = false;
-};
 
 AgentSession& getCurrentSession() {
     static AgentSession session;
     return session;
 }
 
-bool createSession(const std::string& session_id, const std::string& token_ref, int ttl_seconds = 900) {
+bool createSession(const std::string& session_id, const std::string& token_ref, int ttl_seconds) {
     if (session_id.empty() || token_ref.empty() || ttl_seconds <= 0) {
         return false;
     }

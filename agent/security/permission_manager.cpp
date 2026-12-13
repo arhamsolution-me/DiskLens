@@ -1,3 +1,5 @@
+#include "../common/declarations.cpp"
+
 #include <string>
 #include <unordered_set>
 

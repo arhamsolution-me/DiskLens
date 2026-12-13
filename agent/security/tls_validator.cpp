@@ -1,9 +1,9 @@
-#include "external.hpp"
-#include "security.hpp"
+#include "../common/declarations.cpp"
 
+#include <curl/curl.h>
 #include <memory>
 
-namespace security {
+namespace disklens::security {
 
 // Used by api_client too, so TLS rules live in one place.
 bool applyTlsSettings(CURL* curl, const std::string& caBundlePath) {
@@ -47,18 +47,18 @@ bool validateCertificate(const std::string& url, const std::string& caBundlePath
     const std::string reason = curl_easy_strerror(code);
     if (code == CURLE_PEER_FAILED_VERIFICATION || code == CURLE_SSL_CACERT_BADFILE ||
         code == CURLE_SSL_CONNECT_ERROR)
-        logSecurityEvent("TLS check failed: " + reason);
+        logger::logSecurityEvent("TLS check failed: " + reason);
     else
-        logWarning("backend not reachable: " + reason);
+        logger::logWarning("backend not reachable: " + reason);
     return false;
 }
 
 bool validateConnection(const std::string& url, const std::string& caBundlePath) {
     if (url.rfind("https://", 0) != 0) {
-        logSecurityEvent("insecure connection rejected: URL is not https");
+        logger::logSecurityEvent("insecure connection rejected: URL is not https");
         return false;
     }
     return validateCertificate(url, caBundlePath);
 }
 
-} // namespace security
+} // namespace disklens::security

@@ -1,3 +1,5 @@
+#include "../common/declarations.cpp"
+
 #include <iostream>
 #include <string>
 #include <vector>
@@ -7,11 +9,11 @@
 #include <iomanip>
 #include <nlohmann/json.hpp>
 
+namespace disklens::jobs {
+namespace {
+
 using namespace std;
 using json = nlohmann::json;
-
-// Developer 4 - Job Manager
-extern bool createJob(const string& jobData);
 
 // Schedules are stored in memory (lost on process exit)
 struct ScheduledJob {
@@ -23,8 +25,10 @@ struct ScheduledJob {
     bool executing;
 };
 
-static vector<ScheduledJob> scheduledJobs;
-static mutex schedulerMutex;
+vector<ScheduledJob> scheduledJobs;
+mutex schedulerMutex;
+
+}  // namespace
 
 bool scheduleJob(const string& jobId,
                  const string& command,
@@ -183,3 +187,5 @@ bool executeScheduledJob() {
 
     return allSubmitted;
 }
+
+}  // namespace disklens::jobs

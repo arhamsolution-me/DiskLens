@@ -1,12 +1,8 @@
+#include "../common/declarations.cpp"
+
 #include <string>
 
 namespace disklens::pairing {
-
-enum class ApprovalStatus {
-    Pending,
-    Approved,
-    Rejected
-};
 
 struct ApprovalRecord {
     ApprovalStatus status = ApprovalStatus::Pending;
