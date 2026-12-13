@@ -1,0 +1,10 @@
+agent/build/
+agent/data/
+agent/logs/
+agent/config/
+.vscode/c_cpp_properties.json
+
+agent/build/
+agent/data/
+agent/logs/
+agent/config/
