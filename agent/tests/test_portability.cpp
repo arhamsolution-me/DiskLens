@@ -32,7 +32,7 @@ int main(int argc, char* argv[]) {
         std::cerr << "Usage: test_portability <fake_scanner_exe> <sha256_hex>\n";
         return 2;
     }
-    const std::string scannerExe = argv[1];
+    const std::string scannerExe = fs::absolute(fs::u8path(argv[1])).lexically_normal().string();
     const std::string scannerSha256 = argv[2];
 
     const fs::path tempHome = fs::absolute("build/test_portability_home");
@@ -68,7 +68,7 @@ int main(int argc, char* argv[]) {
     assert(disklens::jobs::scheduleJob("sched-ok", "QUICK_SCAN", subScanDir.string(),
                                        "quick_scan", "2099-05-01 12:00:00"));
 
-    // 2. Test Windows case and '/' vs '\\' system folder rejection in validateScanScope
+    // 2. Test system folder rejection (Windows case and '/' vs '\\', Linux /proc,/sys,/dev)
 #ifdef _WIN32
     assert(!disklens::security::validateScanScope("c:/windows/system32", {allowedDir.string()}));
     assert(!disklens::security::validateScanScope("C:/Windows", {"C:/"}));
@@ -78,6 +78,11 @@ int main(int argc, char* argv[]) {
         if (c == '\\') c = '/';
     }
     assert(disklens::security::validateScanScope(fwdAllowed, {allowedDir.string()}));
+#else
+    assert(!disklens::security::validateScanScope("/proc", {"/"}));
+    assert(!disklens::security::validateScanScope("/sys", {"/"}));
+    assert(!disklens::security::validateScanScope("/dev", {"/"}));
+    assert(disklens::security::validateScanScope(subScanDir.string(), {allowedDir.string()}));
 #endif
 
     // 3. Test hash check rejects mismatched executable

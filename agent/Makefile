@@ -11,9 +11,11 @@ endif
 ifeq ($(API),mock)
     OBJ_DIR := $(BUILD)/obj-mock
     API_SRC := network/mock_api_client.cpp
+    APP := $(BUILD)/disklens-agent-mock$(EXE)
 else
     OBJ_DIR := $(BUILD)/obj-real
     API_SRC := network/api_client.cpp
+    APP := $(BUILD)/disklens-agent$(EXE)
 endif
 
 MODULES := common/utility.cpp \
@@ -54,8 +56,9 @@ SHARED := common/declarations.cpp common/constants.cpp
 CORE_OBJS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(MODULES) $(API_SRC))
 APP_OBJS := $(OBJ_DIR)/main.o $(CORE_OBJS)
 
-APP := $(BUILD)/disklens-agent$(EXE)
-TESTS := $(addprefix $(BUILD)/,$(addsuffix $(EXE),test_common test_config test_state test_modules test_agent))
+TESTS := $(addprefix $(BUILD)/,$(addsuffix $(EXE),test_common test_config test_state test_modules test_agent test_security_gate))
+FAKE_SCANNER := $(BUILD)/fake_scanner$(EXE)
+PORTABILITY_TEST := $(BUILD)/test_portability$(EXE)
 
 .PHONY: all test run clean
 
@@ -73,8 +76,15 @@ $(BUILD)/test_%$(EXE): tests/test_%.cpp $(CORE_OBJS)
 	@mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
 
-test: $(TESTS)
+$(FAKE_SCANNER): tests/fake_scanner.cpp
+	@mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) $< -o $@
+
+test: $(TESTS) $(PORTABILITY_TEST) $(FAKE_SCANNER)
 	@for t in $(TESTS); do ./$$t || exit 1; done
+	@mkdir -p "$(BUILD)/test scanner dir"
+	@cp "$(FAKE_SCANNER)" "$(BUILD)/test scanner dir/fake_scanner$(EXE)"
+	@./$(PORTABILITY_TEST) "$(BUILD)/test scanner dir/fake_scanner$(EXE)" "$$(sha256sum "$(FAKE_SCANNER)" | cut -d' ' -f1)"
 
 run: $(APP)
 	./$(APP)

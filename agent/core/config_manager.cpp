@@ -59,19 +59,13 @@ bool saveConfig(const std::string& path, const AgentConfig& config) {
     }
 
     try {
-        Json data = {
+        const Json data = {
             {"backendUrl", config.backendUrl},
             {"heartbeatIntervalSeconds", config.heartbeatIntervalSeconds},
-            {"logDirectory", config.logDirectory}};
-        if (!config.scannerPath.empty()) {
-            data["scannerPath"] = config.scannerPath;
-        }
-        if (!config.scannerSha256.empty()) {
-            data["scannerSha256"] = config.scannerSha256;
-        }
-        if (!config.allowedScanRoots.empty()) {
-            data["allowedScanRoots"] = config.allowedScanRoots;
-        }
+            {"logDirectory", config.logDirectory},
+            {"scannerPath", config.scannerPath},
+            {"scannerSha256", config.scannerSha256},
+            {"allowedScanRoots", config.allowedScanRoots}};
         const std::string text = data.dump(4);
 
         std::ofstream file(path, std::ios::trunc);

@@ -1,0 +1,68 @@
+name: Build and Test DiskLens Agent
+
+on:
+  push:
+    branches: [ main, DiskLens-dev, integration, "feature/**" ]
+  pull_request:
+    branches: [ main, DiskLens-dev, integration ]
+
+jobs:
+  ubuntu:
+    name: Linux (ubuntu-latest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ make libcurl4-openssl-dev libssl-dev nlohmann-json3-dev
+
+      - name: Build real client
+        run: |
+          make clean
+          make -j4
+
+      - name: Build mock client
+        run: make -j4 API=mock
+
+      - name: Build and run tests (API=mock)
+        run: make test API=mock
+
+  windows:
+    name: Windows MSYS2 UCRT64 (windows-latest)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+        working-directory: agent
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            make
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-nlohmann-json
+
+      - name: Build real client
+        run: |
+          make clean
+          make -j4
+
+      - name: Build mock client
+        run: make -j4 API=mock
+
+      - name: Build and run tests (API=mock)
+        run: make test API=mock
