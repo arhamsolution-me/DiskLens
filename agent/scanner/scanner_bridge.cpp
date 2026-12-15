@@ -6,6 +6,7 @@
 #include <fstream>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <nlohmann/json.hpp>
 
 #ifdef _WIN32
@@ -33,13 +34,80 @@ struct BridgeState {
     bool running = false;
     bool paused = false;
     int progressPercent = 0;
+    long long filesScanned = 0;
+    long long bytesScanned = 0;
     string activeJobId;
+    string lastResultsJobId;
     string scannerTarget;
     string ipcPipePath;
+    json results = json::array();
 };
 
 mutex bridgeMutex;
 BridgeState bridgeState;
+
+string extractJobId(const json& parsedPayload, const string& rawPayload) {
+    if (parsedPayload.is_object() && parsedPayload.contains("jobId") &&
+        parsedPayload["jobId"].is_string()) {
+        return parsedPayload["jobId"].get<string>();
+    }
+    return rawPayload;
+}
+
+void applyScannerMessage(const json& msg) {
+    if (!msg.is_object()) {
+        return;
+    }
+    if (msg.contains("progress") && msg["progress"].is_number_integer()) {
+        bridgeState.progressPercent = clamp(msg["progress"].get<int>(), 0, 100);
+    }
+    if (msg.contains("filesScanned") && msg["filesScanned"].is_number_integer()) {
+        bridgeState.filesScanned = max(0LL, msg["filesScanned"].get<long long>());
+    }
+    if (msg.contains("bytesScanned") && msg["bytesScanned"].is_number_integer()) {
+        bridgeState.bytesScanned = max(0LL, msg["bytesScanned"].get<long long>());
+    }
+    if (msg.contains("records") && msg["records"].is_array()) {
+        bridgeState.results = msg["records"];
+    }
+}
+
+bool pollScannerResponses(int timeoutMs, const string& expectedField, bool& outGotMatch, json& outError) {
+    outGotMatch = false;
+    const auto deadline = chrono::steady_clock::now() + chrono::milliseconds(timeoutMs);
+
+    while (chrono::steady_clock::now() < deadline) {
+        const auto remaining = chrono::duration_cast<chrono::milliseconds>(
+            deadline - chrono::steady_clock::now()).count();
+        if (remaining <= 0) {
+            break;
+        }
+        string line;
+        if (!receiveFromScanner(line, static_cast<int>(remaining))) {
+            break;
+        }
+        if (line.empty()) {
+            continue;
+        }
+        try {
+            json msg = json::parse(line);
+            if (!msg.is_object()) {
+                continue;
+            }
+            if (msg.value("status", "") == "error") {
+                outError = msg;
+                return false;
+            }
+            applyScannerMessage(msg);
+            if (!expectedField.empty() && msg.contains(expectedField)) {
+                outGotMatch = true;
+                return true;
+            }
+        } catch (...) {
+        }
+    }
+    return true;
+}
 
 }  // namespace
 
@@ -199,6 +267,11 @@ bool exchangeScanData(const string& command,
         bridgeState.running = false;
         bridgeState.paused = false;
         bridgeState.progressPercent = 0;
+        bridgeState.filesScanned = 0;
+        bridgeState.bytesScanned = 0;
+        bridgeState.activeJobId.clear();
+        bridgeState.lastResultsJobId.clear();
+        bridgeState.results = json::array();
         outResponse = json({{"status", "ok"}, {"command", "INIT"}, {"initialized", true}}).dump();
         return true;
     }
@@ -222,12 +295,17 @@ bool exchangeScanData(const string& command,
             outResponse = json({{"status", "error"}, {"message", "Missing scan job payload"}}).dump();
             return false;
         }
-        bridgeState.activeJobId = parsedPayload.is_object() && parsedPayload.contains("jobId")
-                                      ? parsedPayload["jobId"].get<string>()
-                                      : payload;
+        bridgeState.activeJobId = extractJobId(parsedPayload, payload);
+        bridgeState.lastResultsJobId = bridgeState.activeJobId;
         bridgeState.running = true;
         bridgeState.paused = false;
         bridgeState.progressPercent = 0;
+        bridgeState.filesScanned = 0;
+        bridgeState.bytesScanned = 0;
+        bridgeState.results = json::array();
+        if (bridgeState.ipcPipePath.empty() && monitorScanner() == 1) {
+            sendToScanner(requestText);
+        }
         outResponse = json({{"status", "ok"}, {"command", "START"}, {"running", true}}).dump();
         return true;
     }
@@ -238,6 +316,9 @@ bool exchangeScanData(const string& command,
             return false;
         }
         bridgeState.paused = true;
+        if (bridgeState.ipcPipePath.empty() && monitorScanner() == 1) {
+            sendToScanner(requestText);
+        }
         outResponse = json({{"status", "ok"}, {"command", "PAUSE"}, {"paused", true}}).dump();
         return true;
     }
@@ -248,6 +329,9 @@ bool exchangeScanData(const string& command,
             return false;
         }
         bridgeState.paused = false;
+        if (bridgeState.ipcPipePath.empty() && monitorScanner() == 1) {
+            sendToScanner(requestText);
+        }
         outResponse = json({{"status", "ok"}, {"command", "RESUME"}, {"running", true}}).dump();
         return true;
     }
@@ -257,6 +341,9 @@ bool exchangeScanData(const string& command,
             outResponse = json({{"status", "error"}, {"message", "No active scan to stop"}}).dump();
             return false;
         }
+        if (bridgeState.ipcPipePath.empty() && monitorScanner() == 1) {
+            sendToScanner(requestText);
+        }
         bridgeState.running = false;
         bridgeState.paused = false;
         bridgeState.activeJobId.clear();
@@ -265,23 +352,95 @@ bool exchangeScanData(const string& command,
     }
 
     if (cmd == "PROGRESS") {
-        logger::logWarning("scanner_bridge: PROGRESS not implemented");
+        if (!bridgeState.running) {
+            outResponse = json({
+                {"status", "error"},
+                {"code", "NO_ACTIVE_SCAN"},
+                {"message", "No active scan to query progress"}
+            }).dump();
+            return false;
+        }
+        const string reqJobId = extractJobId(parsedPayload, payload);
+        if (!reqJobId.empty() && !bridgeState.activeJobId.empty() &&
+            reqJobId != bridgeState.activeJobId) {
+            outResponse = json({
+                {"status", "error"},
+                {"code", "JOB_MISMATCH"},
+                {"message", "Job ID does not match active scan"}
+            }).dump();
+            return false;
+        }
+
+        if (bridgeState.ipcPipePath.empty()) {
+            const bool sent = (monitorScanner() == 1) && sendToScanner(requestText);
+            if (!sent) {
+                bool gotMatch = false;
+                json errMsg;
+                pollScannerResponses(50, "progress", gotMatch, errMsg);
+                if (!errMsg.is_null()) {
+                    outResponse = errMsg.dump();
+                    return false;
+                }
+                if (!gotMatch) {
+                    outResponse = json({
+                        {"status", "error"},
+                        {"code", "SCANNER_NOT_RUNNING"},
+                        {"message", "Scanner process is not running"}
+                    }).dump();
+                    return false;
+                }
+            } else {
+                bool gotMatch = false;
+                json errMsg;
+                if (!pollScannerResponses(500, "progress", gotMatch, errMsg)) {
+                    outResponse = errMsg.dump();
+                    return false;
+                }
+            }
+        }
+
         outResponse = json({
-            {"status", "error"},
-            {"code", "NOT_IMPLEMENTED"},
-            {"message", "not implemented"}
+            {"status", "ok"},
+            {"command", "PROGRESS"},
+            {"jobId", bridgeState.activeJobId},
+            {"progress", bridgeState.progressPercent},
+            {"filesScanned", bridgeState.filesScanned},
+            {"bytesScanned", bridgeState.bytesScanned}
         }).dump();
-        return false;
+        return true;
     }
 
     if (cmd == "RESULTS") {
-        logger::logWarning("scanner_bridge: RESULTS not implemented");
+        const string reqJobId = extractJobId(parsedPayload, payload);
+        const string effectiveJobId = !reqJobId.empty() ? reqJobId : bridgeState.lastResultsJobId;
+        if (effectiveJobId.empty() ||
+            (effectiveJobId != bridgeState.activeJobId &&
+             effectiveJobId != bridgeState.lastResultsJobId)) {
+            outResponse = json({
+                {"status", "error"},
+                {"code", "NO_RESULTS_AVAILABLE"},
+                {"message", "No scan results available for job"}
+            }).dump();
+            return false;
+        }
+
+        if (bridgeState.ipcPipePath.empty()) {
+            const bool sent = (monitorScanner() == 1) && sendToScanner(requestText);
+            bool gotMatch = false;
+            json errMsg;
+            if (!pollScannerResponses(sent ? 500 : 100, "records", gotMatch, errMsg)) {
+                outResponse = errMsg.dump();
+                return false;
+            }
+        }
+
         outResponse = json({
-            {"status", "error"},
-            {"code", "NOT_IMPLEMENTED"},
-            {"message", "not implemented"}
+            {"status", "ok"},
+            {"command", "RESULTS"},
+            {"jobId", effectiveJobId},
+            {"records", bridgeState.results}
         }).dump();
-        return false;
+        return true;
     }
 
     return false;

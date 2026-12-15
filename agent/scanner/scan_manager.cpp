@@ -6,6 +6,8 @@
 #include <mutex>
 #include <chrono>
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <nlohmann/json.hpp>
 
 namespace disklens::scanner {
@@ -29,6 +31,25 @@ struct ScanManagerState {
 
 mutex scanManagerMutex;
 ScanManagerState scanState;
+
+json defaultSkipPaths() {
+    json skips = json::array();
+#ifdef _WIN32
+    for (const char* envName : {"SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"}) {
+        if (const char* val = std::getenv(envName)) {
+            if (*val != '\0') {
+                std::error_code ec;
+                auto p = std::filesystem::u8path(val).lexically_normal();
+                auto canon = std::filesystem::canonical(p, ec);
+                skips.push_back((ec ? p : canon).u8string());
+            }
+        }
+    }
+#else
+    skips = json::array({"/proc", "/sys", "/dev"});
+#endif
+    return skips;
+}
 
 }  // namespace
 
@@ -131,7 +152,7 @@ bool startScan(const string& jobId,
         {"jobId", jobId},
         {"path", path},
         {"scanMode", mode},
-        {"skipPaths", json::array({"/proc", "/sys", "/dev"})}
+        {"skipPaths", defaultSkipPaths()}
     };
 
     if (mode == "quick_scan") {

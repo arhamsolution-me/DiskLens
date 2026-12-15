@@ -89,15 +89,20 @@ bool reportResults(const string& jobId, const vector<string>& fileRecords) {
             return false;
         }
 
-        // Extract only safe metadata fields (name, path, size, hash) when JSON is passed
+        // Extract only safe metadata fields when JSON is passed
         try {
             json parsed = json::parse(rec);
             if (parsed.is_object()) {
                 json safeItem = json::object();
                 if (parsed.contains("name")) safeItem["name"] = parsed["name"];
                 if (parsed.contains("path")) safeItem["path"] = parsed["path"];
+                if (parsed.contains("extension")) safeItem["extension"] = parsed["extension"];
                 if (parsed.contains("size")) safeItem["size"] = parsed["size"];
+                if (parsed.contains("lastModified")) safeItem["lastModified"] = parsed["lastModified"];
                 if (parsed.contains("hash")) safeItem["hash"] = parsed["hash"];
+                if (parsed.contains("isDuplicate")) safeItem["isDuplicate"] = parsed["isDuplicate"];
+                if (parsed.contains("duplicateGroup")) safeItem["duplicateGroup"] = parsed["duplicateGroup"];
+                if (parsed.contains("duplicateCount")) safeItem["duplicateCount"] = parsed["duplicateCount"];
                 filesArray.push_back(safeItem);
             } else {
                 filesArray.push_back(parsed);

@@ -58,15 +58,20 @@ APP_OBJS := $(OBJ_DIR)/main.o $(CORE_OBJS)
 
 TESTS := $(addprefix $(BUILD)/,$(addsuffix $(EXE),test_common test_config test_state test_modules test_agent test_security_gate))
 FAKE_SCANNER := $(BUILD)/fake_scanner$(EXE)
+SCANNER_ENGINE := $(BUILD)/disklens-scanner$(EXE)
 PORTABILITY_TEST := $(BUILD)/test_portability$(EXE)
 
 .PHONY: all test run clean
 
-all: $(APP)
+all: $(APP) $(SCANNER_ENGINE)
 
 $(APP): $(APP_OBJS)
 	@mkdir -p $(BUILD)
 	$(CXX) $(APP_OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
+
+$(SCANNER_ENGINE): scanner/scanner_engine.cpp
+	@mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) $< -o $@ $(LDFLAGS) -lcrypto
 
 $(OBJ_DIR)/%.o: %.cpp $(SHARED)
 	@mkdir -p $(dir $@)

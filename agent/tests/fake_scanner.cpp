@@ -37,6 +37,33 @@ int main(int argc, char* argv[]) {
         if (line == "CRASH") {
             return 7;
         }
+        if (!line.empty() && line.front() == '{') {
+            try {
+                auto req = nlohmann::json::parse(line);
+                if (req.is_object() && req.contains("command")) {
+                    const std::string cmd = req.value("command", "");
+                    if (cmd == "START") {
+                        std::cout << R"({"status":"ok","command":"START","running":true})" << std::endl;
+                        continue;
+                    }
+                    if (cmd == "PROGRESS") {
+                        std::cout << R"({"status":"ok","command":"PROGRESS","progress":55,"filesScanned":120,"bytesScanned":40960})" << std::endl;
+                        continue;
+                    }
+                    if (cmd == "RESULTS") {
+                        std::cout << R"({"status":"ok","command":"RESULTS","records":[{"path":"C:/test/a.txt","size":1024},{"path":"C:/test/b.txt","size":2048}]})" << std::endl;
+                        continue;
+                    }
+                    if (cmd == "STOP") {
+                        std::cout << R"({"status":"ok","command":"STOP","stopped":true})" << std::endl;
+                        return 0;
+                    }
+                    std::cout << nlohmann::json({{"status", "ok"}, {"command", cmd}}).dump() << std::endl;
+                    continue;
+                }
+            } catch (...) {
+            }
+        }
         nlohmann::json reply = {{"event", "echo"}, {"line", line}};
         std::cout << reply.dump() << std::endl;
     }

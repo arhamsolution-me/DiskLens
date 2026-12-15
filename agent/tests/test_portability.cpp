@@ -132,11 +132,28 @@ int main(int argc, char* argv[]) {
     }
     assert(status == -1);
 
-    // 7. Verify scanner_bridge PROGRESS reports not implemented (no fake progress)
+    // 7. Verify scanner_bridge PROGRESS & RESULTS with no active scan fail cleanly,
+    //    and succeed with real IPC data when a scanner process is running
     std::string bridgeResp;
     assert(disklens::scanner::exchangeScanData("INIT", scannerExe, bridgeResp));
     assert(!disklens::scanner::exchangeScanData("PROGRESS", "job-1", bridgeResp));
-    assert(bridgeResp.find("not implemented") != std::string::npos);
+    assert(bridgeResp.find("NO_ACTIVE_SCAN") != std::string::npos);
+
+    assert(disklens::scanner::launchScanner(scannerExe, {"job-1", ".", "quick_scan"}));
+    assert(disklens::scanner::exchangeScanData("START", R"({"jobId":"job-1"})", bridgeResp));
+    assert(disklens::scanner::exchangeScanData("PROGRESS", "job-1", bridgeResp));
+    auto progJson = nlohmann::json::parse(bridgeResp);
+    assert(progJson.value("status", "") == "ok");
+    assert(progJson.value("progress", -1) == 55);
+    assert(progJson.value("filesScanned", -1) == 120);
+
+    assert(disklens::scanner::exchangeScanData("RESULTS", "job-1", bridgeResp));
+    auto resJson = nlohmann::json::parse(bridgeResp);
+    assert(resJson.value("status", "") == "ok");
+    assert(resJson.contains("records") && resJson["records"].is_array() && resJson["records"].size() == 2);
+
+    assert(disklens::scanner::exchangeScanData("STOP", "job-1", bridgeResp));
+    assert(disklens::scanner::terminateScanner() || disklens::scanner::monitorScanner() == 0);
 
     std::cout << "All Phase 4 portability & pipe tests passed!" << std::endl;
     return 0;
