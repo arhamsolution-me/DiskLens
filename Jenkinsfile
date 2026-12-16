@@ -64,7 +64,10 @@ pipeline {
                             cd agent
                             $build = "build"
                             $objDir = "$build\\obj-mock"
-                            New-Item -ItemType Directory -Force -Path $build, $objDir, "$build\\test scanner dir" | Out-Null
+                            New-Item -ItemType Directory -Force -Path $build, $objDir, "$build\\test scanner dir", "include\\nlohmann" | Out-Null
+                            if (-not (Test-Path "include\\nlohmann\\json.hpp")) {
+                                Invoke-WebRequest -Uri "https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp" -OutFile "include\\nlohmann\\json.hpp" -UseBasicParsing
+                            }
                             $flags = @("-std=c++17", "-O2", "-Wall", "-Wextra", "-Wpedantic", "-pthread", "-Iinclude")
                             $modules = @(
                               "common\\utility.cpp", "common\\logger.cpp", "core\\config_manager.cpp", "core\\agent_state.cpp",
