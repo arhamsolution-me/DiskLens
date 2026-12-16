@@ -12,6 +12,9 @@ using namespace disklens;
 
 // Chalane ka tareeqa:  disklens-agent  [--register PAIRING_CODE]
 int main(int argc, char* argv[]) {
+    if (argc >= 2 && std::string(argv[1]) == "--scanner-worker") {
+        return disklens::scanner::runScannerEngineWorker();
+    }
     if (argc != 1 && !(argc == 3 && std::string(argv[1]) == "--register" && argv[2][0] != '\0')) {
         std::cerr << "Usage: disklens-agent [--register <code>]\n";
         return 2;

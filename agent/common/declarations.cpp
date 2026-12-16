@@ -344,6 +344,7 @@ bool receiveFromScanner(std::string& outMessage, int timeoutMs);
 
 bool exchangeScanData(const std::string& command, const std::string& payload,
                       std::string& outResponse);
+int runScannerEngineWorker();
 
 }  // namespace disklens::scanner
 

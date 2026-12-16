@@ -354,7 +354,9 @@ json buildResultsJson() {
 
 }  // namespace
 
-int main() {
+namespace disklens::scanner {
+
+int runScannerEngineWorker() {
     std::string line;
     while (std::getline(std::cin, line)) {
         if (!line.empty() && line.back() == '\r') {
@@ -483,3 +485,11 @@ int main() {
     }
     return 0;
 }
+
+}  // namespace disklens::scanner
+
+#ifdef DISKLENS_SCANNER_STANDALONE
+int main() {
+    return disklens::scanner::runScannerEngineWorker();
+}
+#endif

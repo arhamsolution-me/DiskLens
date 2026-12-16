@@ -142,7 +142,7 @@ bool startScan(const string& jobId,
     }
 
     string mode = scanMode.empty() ? "quick_scan" : scanMode;
-    vector<string> args = {jobId, path, mode};
+    vector<string> args = {"--scanner-worker", jobId, path, mode};
     if (!launchScanner(scanState.executablePath, args)) {
         reporting::reportScannerError(jobId, "Failed to launch Scanner Engine process", "");
         return false;

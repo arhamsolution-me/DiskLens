@@ -49,7 +49,8 @@ MODULES := common/utility.cpp \
            jobs/job_scheduler.cpp \
            scanner/scan_manager.cpp \
            scanner/scanner_process.cpp \
-           scanner/scanner_bridge.cpp
+           scanner/scanner_bridge.cpp \
+           scanner/scanner_engine.cpp
 
 SHARED := common/declarations.cpp common/constants.cpp
 
@@ -71,7 +72,7 @@ $(APP): $(APP_OBJS)
 
 $(SCANNER_ENGINE): scanner/scanner_engine.cpp
 	@mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) $< -o $@ $(LDFLAGS) -lcrypto
+	$(CXX) $(CXXFLAGS) -DDISLENS_SCANNER_STANDALONE $< -o $@ $(LDFLAGS) -lcrypto
 
 $(OBJ_DIR)/%.o: %.cpp $(SHARED)
 	@mkdir -p $(dir $@)

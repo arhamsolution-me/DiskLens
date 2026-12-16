@@ -80,7 +80,7 @@ pipeline {
                               "security\\command_validator.cpp", "security\\credential_store.cpp", "security\\integrity_checker.cpp",
                               "security\\path_validator.cpp", "security\\permission_manager.cpp", "security\\tls_validator.cpp",
                               "jobs\\job_manager.cpp", "jobs\\job_queue.cpp", "jobs\\job_scheduler.cpp",
-                              "scanner\\scan_manager.cpp", "scanner\\scanner_process.cpp", "scanner\\scanner_bridge.cpp",
+                              "scanner\\scan_manager.cpp", "scanner\\scanner_process.cpp", "scanner\\scanner_bridge.cpp", "scanner\\scanner_engine.cpp",
                               "network\\mock_api_client.cpp"
                             )
                             foreach ($m in $modules) {
@@ -91,7 +91,7 @@ pipeline {
                             }
                             $curlDll = (Get-ChildItem "C:\\Program Files\\Git\\mingw64\\bin\\libcurl*.dll" | Select-Object -First 1).FullName
                             $cryptoDll = "C:\\Program Files\\Git\\mingw64\\bin\\libcrypto-3-x64.dll"
-                            & g++ @flags -static-libgcc -static-libstdc++ "scanner\\scanner_engine.cpp" -o "$build\\disklens-scanner.exe" -pthread $cryptoDll
+                            & g++ @flags -static-libgcc -static-libstdc++ -DDISLENS_SCANNER_STANDALONE "scanner\\scanner_engine.cpp" -o "$build\\disklens-scanner.exe" -pthread $cryptoDll
                             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                             & g++ @flags -static-libgcc -static-libstdc++ "tests\\fake_scanner.cpp" -o "$build\\fake_scanner.exe"
                             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -128,7 +128,7 @@ pipeline {
                               "security\\command_validator.cpp", "security\\credential_store.cpp", "security\\integrity_checker.cpp",
                               "security\\path_validator.cpp", "security\\permission_manager.cpp", "security\\tls_validator.cpp",
                               "jobs\\job_manager.cpp", "jobs\\job_queue.cpp", "jobs\\job_scheduler.cpp",
-                              "scanner\\scan_manager.cpp", "scanner\\scanner_process.cpp", "scanner\\scanner_bridge.cpp",
+                              "scanner\\scan_manager.cpp", "scanner\\scanner_process.cpp", "scanner\\scanner_bridge.cpp", "scanner\\scanner_engine.cpp",
                               "network\\mock_api_client.cpp"
                             )
                             $objs = $modules | ForEach-Object { "$objDir\\" + ($_ -replace '\\.cpp$', '.o') }
