@@ -69,6 +69,7 @@ pipeline {
                                 Invoke-WebRequest -Uri "https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp" -OutFile "include\\nlohmann\\json.hpp" -UseBasicParsing
                             }
                             $flags = @("-std=c++17", "-O2", "-Wall", "-Wextra", "-Wpedantic", "-pthread", "-Iinclude")
+                            if (Test-Path "E:\\DiskLens\\DiskLens\\agent\\include") { $flags += @("-I", "E:\\DiskLens\\DiskLens\\agent\\include") }
                             $modules = @(
                               "common\\utility.cpp", "common\\logger.cpp", "core\\config_manager.cpp", "core\\agent_state.cpp",
                               "core\\agent.cpp", "core\\lifecycle_manager.cpp", "registration\\device_info.cpp", "registration\\registration.cpp",
@@ -131,20 +132,22 @@ pipeline {
                               "network\\mock_api_client.cpp"
                             )
                             $objs = $modules | ForEach-Object { "$objDir\\" + ($_ -replace '\\.cpp$', '.o') }
+                            $testFlags = @("-std=c++17", "-O2", "-static-libgcc", "-static-libstdc++", "-Iinclude")
+                            if (Test-Path "E:\\DiskLens\\DiskLens\\agent\\include") { $testFlags += @("-I", "E:\\DiskLens\\DiskLens\\agent\\include") }
                             $tests = @("test_common", "test_config", "test_state", "test_modules", "test_agent", "test_security_gate")
                             foreach ($t in $tests) {
-                              & g++ -std=c++17 -O2 -static-libgcc -static-libstdc++ -Iinclude "tests\\$t.cpp" @objs -o "$build\\$t.exe" -pthread $curlDll $cryptoDll
+                              & g++ @testFlags "tests\\$t.cpp" @objs -o "$build\\$t.exe" -pthread $curlDll $cryptoDll
                               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                               & ".\\$build\\$t.exe"
                               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                             }
-                            & g++ -std=c++17 -O2 -static-libgcc -static-libstdc++ -Iinclude "tests\\test_portability.cpp" @objs -o "$build\\test_portability.exe" -pthread $curlDll $cryptoDll
+                            & g++ @testFlags "tests\\test_portability.cpp" @objs -o "$build\\test_portability.exe" -pthread $curlDll $cryptoDll
                             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                             $fakeSha = (Get-FileHash "$build\\fake_scanner.exe" -Algorithm SHA256).Hash.ToLower()
                             & ".\\$build\\test_portability.exe" "$build\\test scanner dir\\fake_scanner.exe" $fakeSha
                             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-                            & g++ -std=c++17 -O2 -static-libgcc -static-libstdc++ -Iinclude "tests\\test_scanner_engine.cpp" @objs -o "$build\\test_scanner_engine.exe" -pthread $curlDll $cryptoDll
+                            & g++ @testFlags "tests\\test_scanner_engine.cpp" @objs -o "$build\\test_scanner_engine.exe" -pthread $curlDll $cryptoDll
                             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                             $engineSha = (Get-FileHash "$build\\disklens-scanner.exe" -Algorithm SHA256).Hash.ToLower()
                             & ".\\$build\\test_scanner_engine.exe" "$build\\disklens-scanner.exe" $engineSha
