@@ -24,6 +24,22 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include <queue>
+#include <unordered_set>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -173,6 +189,84 @@ std::vector<fs::path> resolveScanRoots(const json& payload) {
     return roots;
 }
 
+struct DirQueue {
+    std::mutex mtx;
+    std::condition_variable cv;
+    std::queue<fs::path> dirs;
+    std::size_t activeWorkers = 0;
+    bool aborted = false;
+
+    void push(fs::path p) {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            dirs.push(std::move(p));
+        }
+        cv.notify_one();
+    }
+
+    bool pop(fs::path& out) {
+        std::unique_lock<std::mutex> lock(mtx);
+        cv.wait(lock, [&] { return aborted || !dirs.empty() || activeWorkers == 0; });
+        if (aborted || (dirs.empty() && activeWorkers == 0)) {
+            return false;
+        }
+        out = std::move(dirs.front());
+        dirs.pop();
+        ++activeWorkers;
+        return true;
+    }
+
+    void done() {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            if (activeWorkers > 0) --activeWorkers;
+        }
+        cv.notify_all();
+    }
+
+    void abort() {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            aborted = true;
+        }
+        cv.notify_all();
+    }
+};
+
+struct InodeKey {
+    std::uint64_t dev = 0;
+    std::uint64_t ino = 0;
+    bool operator==(const InodeKey& o) const noexcept { return dev == o.dev && ino == o.ino; }
+};
+
+struct InodeKeyHash {
+    std::size_t operator()(const InodeKey& k) const noexcept {
+        return std::hash<std::uint64_t>{}(k.dev) ^ (std::hash<std::uint64_t>{}(k.ino) * 0x9e3779b97f4a7c15ULL);
+    }
+};
+
+bool tryGetFileId(const fs::path& p, InodeKey& outKey) {
+#ifdef _WIN32
+    HANDLE h = ::CreateFileW(p.wstring().c_str(), 0,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    const BOOL ok = ::GetFileInformationByHandle(h, &info);
+    ::CloseHandle(h);
+    if (!ok) return false;
+    outKey.dev = info.dwVolumeSerialNumber;
+    outKey.ino = (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+    return true;
+#else
+    struct stat st{};
+    if (::lstat(p.c_str(), &st) != 0) return false;
+    outKey.dev = static_cast<std::uint64_t>(st.st_dev);
+    outKey.ino = static_cast<std::uint64_t>(st.st_ino);
+    return true;
+#endif
+}
+
 void runScanJob(json payload) {
     const std::vector<fs::path> roots = resolveScanRoots(payload);
 
@@ -185,81 +279,118 @@ void runScanJob(json payload) {
         }
     }
 
+    std::mutex collectMtx;
+    std::unordered_set<InodeKey, InodeKeyHash> seenInodes;
     std::vector<FileRecord> collected;
     std::unordered_map<std::uintmax_t, std::vector<std::size_t>> sizeBuckets;
     std::uint64_t totalBytes = 0;
 
-    // Pass 1: Traverse disk and extract file metadata
+    auto recordRegularFile = [&](const fs::path& filePath, std::uintmax_t size, std::int64_t mtime) {
+        InodeKey key{};
+        const bool hasId = tryGetFileId(filePath, key);
+        std::lock_guard<std::mutex> lock(collectMtx);
+        if (hasId && !seenInodes.insert(key).second) {
+            return;  // Hard link to an already-counted file: skip double counting
+        }
+        FileRecord rec;
+        rec.name = filePath.filename().u8string();
+        rec.path = filePath.u8string();
+        rec.extension = toLowerCopy(filePath.extension().u8string());
+        rec.size = size;
+        rec.lastModified = mtime;
+
+        const std::size_t idx = collected.size();
+        sizeBuckets[rec.size].push_back(idx);
+        totalBytes += rec.size;
+        collected.push_back(std::move(rec));
+
+        std::lock_guard<std::mutex> stateLock(gState.mtx);
+        gState.filesScanned = collected.size();
+        gState.bytesScanned = totalBytes;
+        gState.progress = std::min(50, static_cast<int>((collected.size() % 50) + 1));
+    };
+
+    // Pass 1: Multithreaded directory walker (POSIX opendir/readdir/lstat on Linux)
+    DirQueue queue;
     for (const auto& root : roots) {
-        if (!waitIfPausedOrStopped()) break;
         std::error_code ec;
-        if (!fs::exists(root, ec)) continue;
-
+        if (!fs::exists(root, ec) || shouldSkipPath(root, normalizedSkips)) continue;
+        if (fs::is_symlink(root, ec)) continue;
         if (fs::is_regular_file(root, ec)) {
-            if (!shouldSkipPath(root, normalizedSkips)) {
-                FileRecord rec;
-                rec.name = root.filename().u8string();
-                rec.path = root.u8string();
-                rec.extension = toLowerCopy(root.extension().u8string());
-                rec.size = fs::file_size(root, ec);
-                if (ec) rec.size = 0;
-                const auto ftime = fs::last_write_time(root, ec);
-                rec.lastModified = ec ? 0 : toUnixSeconds(ftime);
-
-                const std::size_t idx = collected.size();
-                sizeBuckets[rec.size].push_back(idx);
-                totalBytes += rec.size;
-                collected.push_back(std::move(rec));
-            }
-            continue;
+            const auto sz = fs::file_size(root, ec);
+            const auto ft = fs::last_write_time(root, ec);
+            recordRegularFile(root, ec ? 0 : sz, ec ? 0 : toUnixSeconds(ft));
+        } else if (fs::is_directory(root, ec)) {
+            queue.push(root);
         }
+    }
 
-        fs::recursive_directory_iterator it(
-            root, fs::directory_options::skip_permission_denied, ec);
-        const fs::recursive_directory_iterator end;
+    const unsigned int hwThreads = std::thread::hardware_concurrency();
+    const unsigned int numWorkers = std::clamp(hwThreads == 0 ? 4u : hwThreads, 2u, 8u);
+    std::vector<std::thread> workers;
+    workers.reserve(numWorkers);
 
-        while (it != end) {
-            if (!waitIfPausedOrStopped()) break;
-
-            const fs::directory_entry& entry = *it;
-            const fs::path currentPath = entry.path();
-
-            if (shouldSkipPath(currentPath, normalizedSkips)) {
-                it.disable_recursion_pending();
-                it.increment(ec);
-                if (ec) ec.clear();
-                continue;
+    for (unsigned int w = 0; w < numWorkers; ++w) {
+        workers.emplace_back([&]() {
+            fs::path dirPath;
+            while (queue.pop(dirPath)) {
+                if (!waitIfPausedOrStopped()) {
+                    queue.abort();
+                    queue.done();
+                    break;
+                }
+#ifdef _WIN32
+                std::error_code ec;
+                for (fs::directory_iterator it(dirPath, fs::directory_options::skip_permission_denied, ec), end;
+                     it != end && !ec; it.increment(ec)) {
+                    if (!waitIfPausedOrStopped()) {
+                        queue.abort();
+                        break;
+                    }
+                    const fs::path p = it->path();
+                    if (shouldSkipPath(p, normalizedSkips)) continue;
+                    std::error_code tec;
+                    if (it->is_symlink(tec)) continue;
+                    if (it->is_directory(tec)) {
+                        queue.push(p);
+                    } else if (it->is_regular_file(tec)) {
+                        const auto sz = it->file_size(tec);
+                        const auto ft = it->last_write_time(tec);
+                        recordRegularFile(p, tec ? 0 : sz, tec ? 0 : toUnixSeconds(ft));
+                    }
+                }
+#else
+                DIR* dir = ::opendir(dirPath.c_str());
+                if (dir != nullptr) {
+                    struct dirent* ent = nullptr;
+                    while ((ent = ::readdir(dir)) != nullptr) {
+                        if (!waitIfPausedOrStopped()) {
+                            queue.abort();
+                            break;
+                        }
+                        const std::string name(ent->d_name);
+                        if (name == "." || name == "..") continue;
+                        const fs::path p = dirPath / name;
+                        if (shouldSkipPath(p, normalizedSkips)) continue;
+                        struct stat st{};
+                        if (::lstat(p.c_str(), &st) != 0) continue;
+                        if (S_ISLNK(st.st_mode)) continue;  // Skip symlinks (no loops)
+                        if (S_ISDIR(st.st_mode)) {
+                            queue.push(p);
+                        } else if (S_ISREG(st.st_mode)) {
+                            recordRegularFile(p, static_cast<std::uintmax_t>(st.st_size),
+                                              static_cast<std::int64_t>(st.st_mtime));
+                        }
+                    }
+                    ::closedir(dir);
+                }
+#endif
+                queue.done();
             }
-
-            std::error_code typeEc;
-            if (entry.is_symlink(typeEc)) {
-                it.disable_recursion_pending();
-            } else if (entry.is_regular_file(typeEc)) {
-                FileRecord rec;
-                rec.name = currentPath.filename().u8string();
-                rec.path = currentPath.u8string();
-                rec.extension = toLowerCopy(currentPath.extension().u8string());
-                rec.size = entry.file_size(typeEc);
-                if (typeEc) rec.size = 0;
-                const auto ftime = entry.last_write_time(typeEc);
-                rec.lastModified = typeEc ? 0 : toUnixSeconds(ftime);
-
-                const std::size_t idx = collected.size();
-                sizeBuckets[rec.size].push_back(idx);
-                totalBytes += rec.size;
-                collected.push_back(std::move(rec));
-
-                std::lock_guard<std::mutex> lock(gState.mtx);
-                gState.filesScanned = collected.size();
-                gState.bytesScanned = totalBytes;
-                gState.progress = std::min(50, static_cast<int>((collected.size() % 50) + 1));
-            }
-
-            it.increment(ec);
-            if (ec) {
-                ec.clear();
-            }
-        }
+        });
+    }
+    for (auto& t : workers) {
+        t.join();
     }
 
     // Pass 2: Hash comparison only for files sharing the same byte size

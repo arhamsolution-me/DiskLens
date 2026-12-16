@@ -91,7 +91,7 @@ pipeline {
                             }
                             $curlDll = (Get-ChildItem "C:\\Program Files\\Git\\mingw64\\bin\\libcurl*.dll" | Select-Object -First 1).FullName
                             $cryptoDll = "C:\\Program Files\\Git\\mingw64\\bin\\libcrypto-3-x64.dll"
-                            & g++ @flags -static-libgcc -static-libstdc++ -DDISLENS_SCANNER_STANDALONE "scanner\\scanner_engine.cpp" -o "$build\\disklens-scanner.exe" -pthread $cryptoDll
+                            & g++ @flags -static-libgcc -static-libstdc++ "scanner\\scanner_engine.cpp" "scanner\\scanner_engine_main.cpp" -o "$build\\disklens-scanner.exe" -pthread $cryptoDll
                             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                             & g++ @flags -static-libgcc -static-libstdc++ "tests\\fake_scanner.cpp" -o "$build\\fake_scanner.exe"
                             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -70,9 +70,9 @@ $(APP): $(APP_OBJS)
 	@mkdir -p $(BUILD)
 	$(CXX) $(APP_OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
 
-$(SCANNER_ENGINE): scanner/scanner_engine.cpp
+$(SCANNER_ENGINE): scanner/scanner_engine.cpp scanner/scanner_engine_main.cpp
 	@mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) -DDISLENS_SCANNER_STANDALONE $< -o $@ $(LDFLAGS) -lcrypto
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDFLAGS) -lcrypto
 
 $(OBJ_DIR)/%.o: %.cpp $(SHARED)
 	@mkdir -p $(dir $@)
