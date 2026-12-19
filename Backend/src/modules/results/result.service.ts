@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   FATAL_ERROR_TYPES,
   MAX_ERROR_MESSAGE_LENGTH,
@@ -40,12 +41,6 @@ export interface ResultsSupabaseQueryBuilder extends PromiseLike<SupabaseQueryRe
     columns: string,
     options?: { count?: 'exact' },
   ): ResultsSupabaseQueryBuilder;
-  insert(values: Record<string, unknown> | Record<string, unknown>[]): ResultsSupabaseQueryBuilder;
-  upsert(
-    values: Record<string, unknown> | Record<string, unknown>[],
-    options?: { onConflict?: string },
-  ): ResultsSupabaseQueryBuilder;
-  update(values: Record<string, unknown>): ResultsSupabaseQueryBuilder;
   eq(column: string, value: unknown): ResultsSupabaseQueryBuilder;
   in(column: string, values: unknown[]): ResultsSupabaseQueryBuilder;
   not(column: string, operator: string, value: unknown): ResultsSupabaseQueryBuilder;
@@ -58,8 +53,31 @@ export interface ResultsSupabaseQueryBuilder extends PromiseLike<SupabaseQueryRe
   single(): PromiseLike<SupabaseQueryResult>;
 }
 
+export interface ResultsSupabaseTableBuilder {
+  select(
+    columns: string,
+    options?: { count?: 'exact' },
+  ): ResultsSupabaseQueryBuilder;
+  insert(values: Record<string, unknown> | Record<string, unknown>[]): ResultsSupabaseQueryBuilder;
+  upsert(
+    values: Record<string, unknown> | Record<string, unknown>[],
+    options?: { onConflict?: string },
+  ): ResultsSupabaseQueryBuilder;
+  update(values: Record<string, unknown>): ResultsSupabaseQueryBuilder;
+}
+
 export interface ResultsSupabaseClient {
-  from(table: string): ResultsSupabaseQueryBuilder;
+  from(table: string): ResultsSupabaseTableBuilder;
+}
+
+export function createSupabaseResultsClient(
+  client: SupabaseClient,
+): ResultsSupabaseClient {
+  return {
+    from(table: string): ResultsSupabaseTableBuilder {
+      return client.from(table) as unknown as ResultsSupabaseTableBuilder;
+    },
+  };
 }
 
 const ALLOWED_STATUS_TRANSITIONS: Record<JobStatus, readonly JobStatus[]> = {
