@@ -13,3 +13,8 @@ agent/build/
 agent/data/
 agent/logs/
 agent/config/
+
+# Environment variables
+.env
+.env.*
+!.env.example

@@ -1,0 +1,93 @@
+import { NextFunction, Request, Response } from 'express';
+import { ZodError } from 'zod';
+import { createJobSchema, listJobsQuerySchema } from './job.schemas';
+import { JobService, JobServiceError } from './job.service';
+
+export interface AuthenticatedUserRequest extends Request {
+  user?: { id: string };
+}
+
+export interface AuthenticatedAgentRequest extends Request {
+  agent?: { deviceId: string };
+}
+
+export class JobController {
+  constructor(private readonly jobService: JobService) {}
+
+  createJob = async (req: AuthenticatedUserRequest, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = req.user?.id;
+      if (!userId) {
+        res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'User authentication required' } });
+        return;
+      }
+
+      const input = createJobSchema.parse(req.body);
+      const job = await this.jobService.createJob(userId, input);
+      res.status(201).json({ job });
+    } catch (err) {
+      this.handleError(err, res, next);
+    }
+  };
+
+  listJobs = async (req: AuthenticatedUserRequest, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = req.user?.id;
+      if (!userId) {
+        res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'User authentication required' } });
+        return;
+      }
+
+      const query = listJobsQuerySchema.parse(req.query);
+      const result = await this.jobService.listJobs(userId, query);
+      res.status(200).json(result);
+    } catch (err) {
+      this.handleError(err, res, next);
+    }
+  };
+
+  claimNextJob = async (req: AuthenticatedAgentRequest, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const deviceId = req.agent?.deviceId;
+      if (!deviceId) {
+        res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Agent authentication required' } });
+        return;
+      }
+
+      const payload = await this.jobService.claimNextJob(deviceId);
+      if (!payload) {
+        res.status(204).send();
+        return;
+      }
+
+      res.status(200).json(payload);
+    } catch (err) {
+      this.handleError(err, res, next);
+    }
+  };
+
+  private handleError(err: unknown, res: Response, next: NextFunction): void {
+    if (err instanceof ZodError) {
+      res.status(400).json({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: err.errors[0]?.message ?? 'Invalid request',
+          details: err.errors,
+        },
+      });
+      return;
+    }
+
+    if (err instanceof JobServiceError) {
+      res.status(err.statusCode).json({
+        error: {
+          code: err.code,
+          message: err.message,
+        },
+      });
+      return;
+    }
+
+    next(err);
+  }
+}
