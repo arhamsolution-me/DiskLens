@@ -136,3 +136,30 @@ g++ -std=c++17 -Wall -Wextra agent/tests/test_job_manager.cpp agent/jobs/job_man
 
 g++ -std=c++17 -Wall -Wextra agent/tests/test_job_scheduler.cpp agent/jobs/job_scheduler.cpp agent/jobs/job_manager.cpp agent/jobs/job_queue.cpp agent/scanner/scan_manager.cpp agent/scanner/scanner_process.cpp agent/scanner/scanner_bridge.cpp agent/reporting/result_reporter.cpp -o build/test_job_scheduler && ./build/test_job_scheduler
 ```
+
+---
+
+## 6. Backend & Database Sprint Plan — Developer 2 Implementation (M. Hassan Zahid)
+
+In the **Backend & Database Sprint Plan** (`TypeScript`, `Node.js 22+`, `Express`, `Supabase PostgreSQL`), **Developer 2** owns the database foundation, user pairing-code flow, Agent registration, credential/token lifecycle, and heartbeat module.
+
+### Implemented Backend Files (7 Files)
+
+| File | Responsibility |
+|---|---|
+| `Backend/supabase/migrations/001_profiles_devices_pairing.sql` | Creates `profiles`, `devices`, `pairing_codes`, and `agent_credentials` tables, constraints, indexes, owner RLS policies, and the atomic `consume_pairing_code_and_register_device(...)` PostgreSQL RPC function. |
+| `Backend/src/modules/agents/agent.schemas.ts` | TypeScript request/response types and runtime payload validators (`validateRegisterAgentBody`, `validateAuthenticateAgentBody`, `validateRefreshAgentTokenBody`, `validateHeartbeatBody`). |
+| `Backend/src/modules/agents/agent.service.ts` | Short-lived SHA-256 hashed pairing codes (`5 min`), atomic device registration + one-time `enrollmentToken` (`10 min`), `accessToken` (`15 min`) + `refreshToken` (`7 days`) issuance, refresh token rotation with reuse revocation, and device-scoped heartbeat updates. |
+| `Backend/src/modules/agents/agent-auth.middleware.ts` | Validates `Authorization: Bearer <accessToken>` against hashed, non-revoked, non-expired `agent_credentials` and attaches `req.agent = { deviceId }`. |
+| `Backend/src/modules/agents/agent.controller.ts` | Maps validated HTTP requests and service errors to consistent JSON responses (`400`, `401`, `403`, `404`, `409`). |
+| `Backend/src/modules/agents/agent.routes.ts` | Registers `POST /pairing-codes`, `POST /agents/register`, `POST /agents/authenticate`, `POST /agents/refresh`, and `POST /agents/heartbeat` with rate limiting and auth middlewares. |
+| `Backend/tests/agents.test.ts` | Unit tests covering schema validation, full pairing/registration/authentication/refresh/heartbeat lifecycle, expired & reused pairing codes, refresh token reuse revocation, and auth middleware/controller error mapping. |
+
+### Integration & Verification Summary
+
+- **Supabase Connection:** Verified live connectivity to Supabase (`devices`, `scan_jobs`, `scan_results`, `job_events` tables accessible) with local secrets kept strictly in `Backend/.env` (protected by `.gitignore` and never committed).
+- **Integrated on `DiskLens-dev` (`9669ce8`):**
+  - `npm run lint` (`eslint .`) — **0 errors, 0 warnings**
+  - `npm run build` (`tsc`) — **Passed**
+  - `npm test` (`node --test tests/*.test.ts`) — **16/16 tests passed**
+
