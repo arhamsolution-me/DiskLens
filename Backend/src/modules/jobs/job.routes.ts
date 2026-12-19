@@ -1,5 +1,6 @@
-import { RequestHandler, Router } from 'express';
-import { JobController } from './job.controller';
+import { Router } from 'express';
+import type { RequestHandler } from 'express';
+import { JobController } from './job.controller.ts';
 
 export interface JobRouteMiddleware {
   requireUserAuth: RequestHandler;

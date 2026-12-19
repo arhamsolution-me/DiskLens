@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS public.scan_jobs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   device_id uuid NOT NULL REFERENCES public.devices(id) ON DELETE CASCADE,
-  scan_mode text NOT NULL CHECK (scan_mode IN ('quick', 'full', 'custom', 'duplicates')),
+  scan_mode text NOT NULL CHECK (scan_mode IN ('quick_scan', 'custom_scan', 'full_scan', 'scheduled_scan')),
   target_path text NOT NULL,
   full_scan_approved boolean NOT NULL DEFAULT false,
   status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'claimed', 'running', 'completed', 'failed', 'cancelled')),
@@ -33,10 +33,21 @@ CREATE OR REPLACE FUNCTION public.claim_next_scan_job(
 RETURNS SETOF public.scan_jobs
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = ''
 AS $$
 DECLARE
   v_job_id uuid;
 BEGIN
+  IF auth.uid() IS DISTINCT FROM p_device_id THEN
+    RAISE EXCEPTION 'Agent identity does not match device'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF p_lease_seconds IS NULL OR p_lease_seconds < 1 OR p_lease_seconds > 3600 THEN
+    RAISE EXCEPTION 'Lease duration is out of range'
+      USING ERRCODE = '22023';
+  END IF;
+
   SELECT id INTO v_job_id
   FROM public.scan_jobs
   WHERE device_id = p_device_id
@@ -58,3 +69,6 @@ BEGIN
   RETURNING *;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.claim_next_scan_job(uuid, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.claim_next_scan_job(uuid, integer) TO authenticated;

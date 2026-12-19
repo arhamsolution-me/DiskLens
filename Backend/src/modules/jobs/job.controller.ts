@@ -1,22 +1,25 @@
-import { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
-import { createJobSchema, listJobsQuerySchema } from './job.schemas';
-import { JobService, JobServiceError } from './job.service';
-
-export interface AuthenticatedUserRequest extends Request {
-  user?: { id: string };
-}
+import {
+  createJobSchema,
+  listJobsQuerySchema,
+} from './job.schemas.ts';
+import { JobService, JobServiceError } from './job.service.ts';
 
 export interface AuthenticatedAgentRequest extends Request {
   agent?: { deviceId: string };
 }
 
 export class JobController {
-  constructor(private readonly jobService: JobService) {}
+  private readonly jobService: JobService;
 
-  createJob = async (req: AuthenticatedUserRequest, res: Response, next: NextFunction): Promise<void> => {
+  constructor(jobService: JobService) {
+    this.jobService = jobService;
+  }
+
+  createJob = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = req.user?.id;
+      const userId = req.auth?.userId;
       if (!userId) {
         res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'User authentication required' } });
         return;
@@ -30,9 +33,9 @@ export class JobController {
     }
   };
 
-  listJobs = async (req: AuthenticatedUserRequest, res: Response, next: NextFunction): Promise<void> => {
+  listJobs = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = req.user?.id;
+      const userId = req.auth?.userId;
       if (!userId) {
         res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'User authentication required' } });
         return;
@@ -46,7 +49,11 @@ export class JobController {
     }
   };
 
-  claimNextJob = async (req: AuthenticatedAgentRequest, res: Response, next: NextFunction): Promise<void> => {
+  claimNextJob = async (
+    req: AuthenticatedAgentRequest,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> => {
     try {
       const deviceId = req.agent?.deviceId;
       if (!deviceId) {
@@ -71,8 +78,11 @@ export class JobController {
       res.status(400).json({
         error: {
           code: 'VALIDATION_ERROR',
-          message: err.errors[0]?.message ?? 'Invalid request',
-          details: err.errors,
+          message: err.issues[0]?.message ?? 'Invalid request',
+          details: err.issues.map((issue) => ({
+            path: issue.path.map(String).join('.'),
+            message: issue.message,
+          })),
         },
       });
       return;

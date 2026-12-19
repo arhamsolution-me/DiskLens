@@ -5,6 +5,9 @@ declare global {
         userId: string;
         accessToken: string;
       };
+      agent?: {
+        deviceId: string;
+      };
     }
   }
 }

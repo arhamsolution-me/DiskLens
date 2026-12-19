@@ -1,54 +1,103 @@
-import {
+import { z } from 'zod';
+import type {
   AgentJobPayload,
   CreateJobInput,
   ListJobsQuery,
   ScanJobRecord,
+} from './job.schemas.ts';
+import {
+  scanJobRecordSchema,
   toAgentJobPayload,
-} from './job.schemas';
+} from './job.schemas.ts';
 
 export class JobServiceError extends Error {
+  readonly statusCode: number;
+  readonly code: string;
+
   constructor(
-    public readonly statusCode: number,
-    public readonly code: string,
+    statusCode: number,
+    code: string,
     message: string
   ) {
     super(message);
     this.name = 'JobServiceError';
+    this.statusCode = statusCode;
+    this.code = code;
   }
 }
 
-export interface SupabaseLikeClient {
-  from: (table: string) => any;
-  rpc: (fn: string, params: Record<string, unknown>) => Promise<{ data: any; error: any }>;
+export interface SupabaseQueryResult {
+  data: unknown;
+  error: unknown;
+  count?: number | null;
 }
 
+export interface SupabaseQueryBuilder {
+  select(
+    columns: string,
+    options?: { count?: 'exact' },
+  ): SupabaseQueryBuilder;
+  eq(column: string, value: unknown): SupabaseQueryBuilder;
+  maybeSingle(): PromiseLike<SupabaseQueryResult>;
+  insert(values: Record<string, unknown>): SupabaseQueryBuilder;
+  single(): PromiseLike<SupabaseQueryResult>;
+  order(
+    column: string,
+    options: { ascending: boolean },
+  ): SupabaseQueryBuilder;
+  range(from: number, to: number): PromiseLike<SupabaseQueryResult>;
+}
+
+export interface SupabaseLikeClient {
+  from(table: string): SupabaseQueryBuilder;
+  rpc(
+    functionName: string,
+    params: Record<string, unknown>,
+  ): PromiseLike<SupabaseQueryResult>;
+}
+
+const deviceOwnershipSchema = z.object({
+  id: z.string().uuid(),
+  user_id: z.string().uuid(),
+  revoked_at: z.string().nullable(),
+});
+
 export class JobService {
-  constructor(private readonly db: SupabaseLikeClient) {}
+  private readonly db: SupabaseLikeClient;
+
+  constructor(db: SupabaseLikeClient) {
+    this.db = db;
+  }
 
   async createJob(userId: string, input: CreateJobInput): Promise<ScanJobRecord> {
-    const { data: device, error: deviceError } = await this.db
+    const deviceResult = await this.db
       .from('devices')
       .select('id, user_id, revoked_at')
       .eq('id', input.deviceId)
       .maybeSingle();
 
-    if (deviceError) {
+    if (deviceResult.error) {
       throw new JobServiceError(500, 'DATABASE_ERROR', 'Failed to verify device ownership');
     }
 
-    if (!device) {
+    if (deviceResult.data === null) {
       throw new JobServiceError(404, 'DEVICE_NOT_FOUND', 'Device not found');
     }
 
-    if (device.user_id !== userId) {
+    const device = deviceOwnershipSchema.safeParse(deviceResult.data);
+    if (!device.success) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Device record is invalid');
+    }
+
+    if (device.data.user_id !== userId) {
       throw new JobServiceError(403, 'FORBIDDEN', 'You do not own this device');
     }
 
-    if (device.revoked_at) {
+    if (device.data.revoked_at !== null) {
       throw new JobServiceError(409, 'DEVICE_REVOKED', 'Cannot create a job for a revoked device');
     }
 
-    const { data: job, error: insertError } = await this.db
+    const jobResult = await this.db
       .from('scan_jobs')
       .insert({
         user_id: userId,
@@ -61,11 +110,16 @@ export class JobService {
       .select('*')
       .single();
 
-    if (insertError || !job) {
+    if (jobResult.error || jobResult.data === null) {
       throw new JobServiceError(500, 'DATABASE_ERROR', 'Failed to create scan job');
     }
 
-    return job as ScanJobRecord;
+    const job = scanJobRecordSchema.safeParse(jobResult.data);
+    if (!job.success) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Scan job record is invalid');
+    }
+
+    return job.data;
   }
 
   async listJobs(
@@ -78,22 +132,27 @@ export class JobService {
     let req = this.db
       .from('scan_jobs')
       .select('*', { count: 'exact' })
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .range(from, to);
+      .eq('user_id', userId);
 
     if (query.status) {
       req = req.eq('status', query.status);
     }
 
-    const { data, error, count } = await req;
+    const { data, error, count } = await req
+      .order('created_at', { ascending: false })
+      .range(from, to);
 
     if (error) {
       throw new JobServiceError(500, 'DATABASE_ERROR', 'Failed to fetch scan jobs');
     }
 
+    const jobs = scanJobRecordSchema.array().safeParse(data ?? []);
+    if (!jobs.success) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Scan job records are invalid');
+    }
+
     return {
-      jobs: (data ?? []) as ScanJobRecord[],
+      jobs: jobs.data,
       page: query.page,
       limit: query.limit,
       total: count ?? 0,
@@ -115,6 +174,11 @@ export class JobService {
       return null;
     }
 
-    return toAgentJobPayload(rows[0] as ScanJobRecord);
+    const job = scanJobRecordSchema.safeParse(rows[0]);
+    if (!job.success) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Claimed scan job record is invalid');
+    }
+
+    return toAgentJobPayload(job.data);
   }
 }
