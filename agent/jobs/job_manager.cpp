@@ -240,7 +240,10 @@ bool startJob() {
     bool fromBackend = false;
 
     if (jobData.empty()) {
-        const HttpResponse response = api::get("/api/agents/jobs/next", "");
+        HttpResponse response = api::get("/api/agents/jobs/next", "");
+        if (response.status == 401 && auth::authenticateAgent()) {
+            response = api::get("/api/agents/jobs/next", "");
+        }
         if (response.status < 200 || response.status >= 300) {
             logger::logError("JobManager: failed to fetch next job, HTTP status " +
                              to_string(response.status));
@@ -293,6 +296,9 @@ bool startJob() {
     if (!mapScanCommand(rawCommand, scanMode, command)) {
         security::rejectCommand(rawCommand, "Unknown scan mode");
         reporting::reportError(jobId, "Unknown scan mode", "");
+        if (fromBackend && utility::isSafeId(jobId)) {
+            reporting::reportCompleted(jobId, "failed");
+        }
         return false;
     }
 
@@ -305,6 +311,9 @@ bool startJob() {
         if (scanMode == "full_scan" && !userPermission) {
             security::rejectCommand(command, "Full scan requires user permission");
             reporting::reportError(jobId, "Full scan requires user permission", "");
+            if (utility::isSafeId(jobId)) {
+                reporting::reportCompleted(jobId, "failed");
+            }
             return false;
         }
         if (path.empty() ||
@@ -313,6 +322,9 @@ bool startJob() {
             !security::validateScanScope(path, cfg.allowedScanRoots)) {
             security::rejectCommand(command, "Backend job failed validation");
             reporting::reportError(jobId, "Backend job failed validation", "");
+            if (utility::isSafeId(jobId)) {
+                reporting::reportCompleted(jobId, "failed");
+            }
             return false;
         }
     }

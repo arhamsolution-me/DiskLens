@@ -1,7 +1,12 @@
+#include "../common/constants.cpp"
 #include "../common/declarations.cpp"
 
+#include <chrono>
+#include <condition_variable>
+#include <exception>
 #include <filesystem>
 #include <mutex>
+#include <thread>
 
 namespace disklens::agent {
 namespace {
@@ -11,6 +16,72 @@ AgentConfig settings;
 std::string configFile;
 std::string dataFolder;
 bool initialized = false;
+
+std::mutex workerMutex;
+std::condition_variable workerWakeUp;
+std::thread jobWorker;
+bool workerStopRequested = false;
+bool workerRunning = false;
+
+bool isScannerConfigured(const AgentConfig& cfg) {
+    return !cfg.scannerPath.empty() && !cfg.scannerSha256.empty() &&
+           !cfg.allowedScanRoots.empty();
+}
+
+void jobWorkerLoop() {
+    const auto pollGap = std::chrono::seconds(constants::JOB_POLL_SECONDS);
+    std::unique_lock<std::mutex> lock(workerMutex);
+    while (!workerStopRequested) {
+        workerWakeUp.wait_for(lock, pollGap, [] { return workerStopRequested; });
+        if (workerStopRequested) break;
+        lock.unlock();
+
+        try {
+            if (state::isRegistered()) {
+                if (!auth::refreshCredential()) {
+                    logger::logWarning("Agent: auth refresh failed during job poll");
+                    if (state::isRegistered()) {
+                        state::setState(AgentState::Registered);
+                    }
+                } else {
+                    if (!state::isAuthenticated()) {
+                        state::setState(AgentState::Authenticated);
+                    }
+                    const AgentConfig cfg = getConfig();
+                    if (isScannerConfigured(cfg)) {
+                        jobs::executeScheduledJob();
+                        jobs::startJob();
+                    }
+                }
+            }
+        } catch (const std::exception& error) {
+            logger::logError(std::string("Agent job worker: ") + error.what());
+        }
+
+        lock.lock();
+    }
+}
+
+void startJobWorker() {
+    std::lock_guard<std::mutex> lock(workerMutex);
+    if (workerRunning) return;
+    workerStopRequested = false;
+    workerRunning = true;
+    jobWorker = std::thread(jobWorkerLoop);
+}
+
+void stopJobWorker() {
+    {
+        std::lock_guard<std::mutex> lock(workerMutex);
+        workerStopRequested = true;
+    }
+    workerWakeUp.notify_all();
+    if (jobWorker.joinable()) jobWorker.join();
+    {
+        std::lock_guard<std::mutex> lock(workerMutex);
+        workerRunning = false;
+    }
+}
 
 }  // namespace
 
@@ -62,13 +133,25 @@ bool initialize(const std::string& configPath, const std::string& dataDirectory)
 }
 
 bool start() {
-    if (!initialized) return false;
+    std::string localDataFolder;
+    int heartbeatInterval = 0;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        if (!initialized) return false;
+        localDataFolder = dataFolder;
+        heartbeatInterval = settings.heartbeatIntervalSeconds;
+    }
 
     std::string agentId;
-    if (registration::checkRegistration(dataFolder, agentId)) {
+    if (registration::checkRegistration(localDataFolder, agentId)) {
         state::setState(AgentState::Registered);
-        // Abhi ke liye: Developer 2 ka auth aane par heartbeat us ke baad chalayein
-        heartbeat::startHeartbeat(settings.heartbeatIntervalSeconds, agentId);
+        if (!auth::refreshCredential()) {
+            logger::logError("Agent: could not authenticate using stored credentials");
+            return false;
+        }
+        state::setState(AgentState::Authenticated);
+        heartbeat::startHeartbeat(heartbeatInterval, agentId);
+        startJobWorker();
     } else {
         state::setState(AgentState::Unregistered);
         logger::logInfo("Agent: not registered, waiting for pairing code");
@@ -78,28 +161,39 @@ bool start() {
 }
 
 bool registerWithCode(const std::string& pairingCode) {
-    if (!initialized) return false;
+    std::string localDataFolder;
+    int heartbeatInterval = 0;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        if (!initialized) return false;
+        localDataFolder = dataFolder;
+        heartbeatInterval = settings.heartbeatIntervalSeconds;
+    }
     if (state::isRegistered()) {
         logger::logInfo("Agent: already registered");
         return true;
     }
 
-    const DeviceInfo info = device::getDeviceInfo(dataFolder);
+    const DeviceInfo info = device::getDeviceInfo(localDataFolder);
     const RegistrationResult result =
-        registration::registerDevice(info, pairingCode, dataFolder);
+        registration::registerDevice(info, pairingCode, localDataFolder);
     if (!result.success) return false;
 
-    // TODO (Developer 2): result.enrollmentToken pairing_manager ko dein
-    state::setState(AgentState::Registered);
-    heartbeat::startHeartbeat(settings.heartbeatIntervalSeconds, result.agentId);
+    state::setState(AgentState::Authenticated);
+    heartbeat::startHeartbeat(heartbeatInterval, result.agentId);
+    startJobWorker();
     return true;
 }
 
 void stop() {
     state::setState(AgentState::ShuttingDown);
+    stopJobWorker();
     heartbeat::stopHeartbeat();
     state::setState(AgentState::Stopped);
-    initialized = false;
+    {
+        std::lock_guard<std::mutex> lock(configMutex);
+        initialized = false;
+    }
     logger::logInfo("Agent: stopped");
 }
 

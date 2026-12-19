@@ -1,12 +1,23 @@
 #include "../common/declarations.cpp"
 
 #include <cassert>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
+
+static void setEnvVar(const char* name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
+}
 
 namespace disklens::mock {
 void setResponse(int status, const std::string& body);
@@ -26,6 +37,7 @@ int main() {
     fs::remove_all(base, ec);
     fs::create_directories(dataDir, ec);
     fs::create_directories(damagedDir, ec);
+    setEnvVar("DISKLENS_HOME", base.string());
     assert(logger::initialize(logDir.string()));
     assert(api::initializeClient("https://localhost:3000"));
 
@@ -66,7 +78,8 @@ int main() {
     res = registration::registerDevice(info, "PAIR12", dataDir.string());
     assert(res.success);
     assert(res.agentId == "mock-agent-1");
-    assert(res.enrollmentToken == "mock-token");
+    assert(res.enrollmentToken == "mock-enrollment-token-123456");
+    assert(mock::lastPath() == "/api/agents/authenticate");
     assert(registration::checkRegistration(dataDir.string(), agentId));
     assert(agentId == "mock-agent-1");
 
@@ -96,6 +109,26 @@ int main() {
     reporting::updateScanProgress(prog);
     assert(reporting::reportProgress(""));
     assert(mock::lastPath() == "/api/jobs/job-1/progress");
+
+    // Batching: >500 results split into <=500 chunks for Backend validation
+    std::vector<std::string> manyRecords;
+    manyRecords.reserve(505);
+    for (int i = 0; i < 505; ++i) {
+        manyRecords.push_back(nlohmann::json({
+            {"name", "file_" + std::to_string(i) + ".txt"},
+            {"path", "C:\\scan\\file_" + std::to_string(i) + ".txt"},
+            {"extension", ".txt"},
+            {"size", 10},
+            {"lastModified", 1700000000}
+        }).dump());
+    }
+    assert(reporting::reportResults("job-batch", manyRecords));
+    assert(mock::lastPath() == "/api/jobs/job-batch/results");
+    {
+        const nlohmann::json lastBatch = nlohmann::json::parse(mock::lastBody());
+        assert(lastBatch["files"].is_array());
+        assert(lastBatch["files"].size() == 5);
+    }
 
     std::cout << "All module tests passed" << std::endl;
     return 0;

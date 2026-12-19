@@ -6,6 +6,7 @@ BUILD := build
 
 ifeq ($(OS),Windows_NT)
     EXE := .exe
+    LDLIBS += -lcrypt32
 endif
 
 ifeq ($(API),mock)
@@ -57,7 +58,10 @@ SHARED := common/declarations.cpp common/constants.cpp
 CORE_OBJS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(MODULES) $(API_SRC))
 APP_OBJS := $(OBJ_DIR)/main.o $(CORE_OBJS)
 
-TESTS := $(addprefix $(BUILD)/,$(addsuffix $(EXE),test_common test_config test_state test_modules test_agent test_security_gate))
+MOCK_OBJ_DIR := $(BUILD)/obj-mock
+MOCK_CORE_OBJS := $(patsubst %.cpp,$(MOCK_OBJ_DIR)/%.o,$(MODULES) network/mock_api_client.cpp)
+
+TESTS := $(addprefix $(BUILD)/,$(addsuffix $(EXE),test_common test_config test_state test_modules test_auth test_agent test_security_gate))
 FAKE_SCANNER := $(BUILD)/fake_scanner$(EXE)
 SCANNER_ENGINE := $(BUILD)/disklens-scanner$(EXE)
 PORTABILITY_TEST := $(BUILD)/test_portability$(EXE)
@@ -78,9 +82,16 @@ $(OBJ_DIR)/%.o: %.cpp $(SHARED)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/test_%$(EXE): tests/test_%.cpp $(CORE_OBJS)
+ifneq ($(OBJ_DIR),$(MOCK_OBJ_DIR))
+$(MOCK_OBJ_DIR)/%.o: %.cpp $(SHARED)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+endif
+
+# Unit tests depend on disklens::mock helpers, so test binaries always link MOCK_CORE_OBJS.
+$(BUILD)/test_%$(EXE): tests/test_%.cpp $(MOCK_CORE_OBJS)
 	@mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) $< $(MOCK_CORE_OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
 
 $(FAKE_SCANNER): tests/fake_scanner.cpp
 	@mkdir -p $(BUILD)

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AgentJobPayload,
   CreateJobInput,
@@ -54,6 +55,17 @@ export interface SupabaseLikeClient {
     functionName: string,
     params: Record<string, unknown>,
   ): PromiseLike<SupabaseQueryResult>;
+}
+
+export function createSupabaseJobsClient(client: SupabaseClient): SupabaseLikeClient {
+  return {
+    from(table: string): SupabaseQueryBuilder {
+      return client.from(table) as unknown as SupabaseQueryBuilder;
+    },
+    rpc(functionName: string, params: Record<string, unknown>) {
+      return client.rpc(functionName, params as never) as unknown as PromiseLike<SupabaseQueryResult>;
+    },
+  };
 }
 
 const deviceOwnershipSchema = z.object({

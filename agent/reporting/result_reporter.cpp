@@ -113,11 +113,7 @@ bool reportResults(const string& jobId, const vector<string>& fileRecords) {
     }
 
     string endpoint = "/api/jobs/" + jobId + "/results";
-    json body = {
-        {"jobId", jobId},
-        {"files", filesArray}
-    };
-    string payload = body.dump();
+    constexpr size_t kMaxResultsBatchSize = 500;
 
     lock_guard<mutex> lock(reporterMutex);
 
@@ -139,19 +135,38 @@ bool reportResults(const string& jobId, const vector<string>& fileRecords) {
     }
     pendingReports = move(remaining);
 
-    if (!postJson(endpoint, payload)) {
-        PendingReport item{
-            jobId, endpoint, payload, 1, 1000,
-            chrono::steady_clock::now() + chrono::milliseconds(1000)
+    // Backend enforces MAX_RESULTS_BATCH_SIZE = 500 per request
+    bool allSent = true;
+    const size_t total = filesArray.size();
+    for (size_t offset = 0; offset == 0 || offset < total; offset += kMaxResultsBatchSize) {
+        json batchFiles = json::array();
+        const size_t end = min(total, offset + kMaxResultsBatchSize);
+        for (size_t i = offset; i < end; ++i) {
+            batchFiles.push_back(filesArray[i]);
+        }
+
+        json body = {
+            {"jobId", jobId},
+            {"files", batchFiles}
         };
-        pendingReports.push_back(item);
-        reportError(jobId, "Failed to post scan results; queued for retry", "");
-        cerr << json({{"module", "result_reporter"}, {"action", "reportResults"}, {"status", "queued_retry"}, {"jobId", jobId}}).dump() << endl;
-        return false;
+        string payload = body.dump();
+
+        if (!postJson(endpoint, payload)) {
+            PendingReport item{
+                jobId, endpoint, payload, 1, 1000,
+                chrono::steady_clock::now() + chrono::milliseconds(1000)
+            };
+            pendingReports.push_back(item);
+            reportError(jobId, "Failed to post scan results; queued for retry", "");
+            cerr << json({{"module", "result_reporter"}, {"action", "reportResults"}, {"status", "queued_retry"}, {"jobId", jobId}}).dump() << endl;
+            allSent = false;
+        } else {
+            cout << payload << endl;
+        }
+        if (total == 0) break;
     }
 
-    cout << payload << endl;
-    return true;
+    return allSent;
 }
 
 bool reportCompleted(const string& jobId, const string& finalStatus) {

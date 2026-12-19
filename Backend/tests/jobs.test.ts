@@ -120,7 +120,11 @@ function createMockDb(options: {
       }
       const index = jobs.findIndex(
         (job) =>
-          job.device_id === params.p_device_id && job.status === 'queued',
+          job.device_id === params.p_device_id &&
+          (job.status === 'queued' ||
+            (job.status === 'claimed' &&
+              job.lease_until !== null &&
+              new Date(job.lease_until).getTime() < Date.now())),
       );
       if (index === -1) {
         return { data: [], error: null };
@@ -258,6 +262,19 @@ describe('Job schemas and service', () => {
       scanMode: 'quick_scan',
       userPermission: false,
     });
+  });
+
+  it('reclaims a claimed job whose lease has expired', async () => {
+    const expiredLease = new Date(Date.now() - 60_000).toISOString();
+    const service = new JobService(
+      createMockDb({
+        queuedJobs: [makeJob({ status: 'claimed', lease_until: expiredLease })],
+      }),
+    );
+
+    const reclaimed = await service.claimNextJob(DEVICE_ID);
+    assert.ok(reclaimed !== null);
+    assert.equal(reclaimed.jobId, JOB_ID);
   });
 
   it('formats a full-scan Agent payload with the approval flag', () => {

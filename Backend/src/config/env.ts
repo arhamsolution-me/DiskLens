@@ -4,6 +4,7 @@ const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseApiKey =
   process.env.SUPABASE_PUBLISHABLE_KEY?.trim() ||
   process.env.SUPABASE_ANON_KEY?.trim();
+const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
 const port = Number(process.env.PORT ?? 3000);
 const nodeEnv = process.env.NODE_ENV ?? 'development';
 
@@ -31,6 +32,10 @@ if (!supabaseApiKey) {
   );
 }
 
+if (!supabaseServiceRoleKey) {
+  throw new Error('SUPABASE_SERVICE_ROLE_KEY is required for trusted backend operations');
+}
+
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('PORT must be an integer between 1 and 65535');
 }
@@ -43,5 +48,6 @@ export const env = {
   nodeEnv,
   port,
   supabaseApiKey,
+  supabaseServiceRoleKey,
   supabaseUrl: supabaseUrl.replace(/\/+$/, ''),
 };

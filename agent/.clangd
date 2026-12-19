@@ -1,0 +1,9 @@
+CompileFlags:
+  Add:
+    - -std=c++17
+    - -Wall
+    - -Wextra
+    - -idirafter
+    - C:/msys64/ucrt64/include
+Diagnostics:
+  UnusedIncludes: None

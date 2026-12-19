@@ -1,18 +1,16 @@
-import { Router, type NextFunction, type Request, type Response } from "express";
-import { supabase } from "../../config/supabase.ts";
+import {
+  Router,
+  type NextFunction,
+  type Request,
+  type RequestHandler,
+  type Response,
+} from "express";
 import { requireUser } from "../../middleware/user-auth.middleware.ts";
 import { createAgentAuthMiddleware } from "./agent-auth.middleware.ts";
 import { createAgentController } from "./agent.controller.ts";
-import {
-  createAgentService,
-  createSupabaseAgentRepository,
-} from "./agent.service.ts";
+import { createAgentService } from "./agent.service.ts";
 
-export type AuthMiddleware = (
-  req: Request,
-  res: Response,
-  next: NextFunction
-) => void | Promise<void>;
+export type AuthMiddleware = RequestHandler;
 
 interface RateBucket {
   count: number;
@@ -25,6 +23,13 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
   return function rateLimit(req: Request, res: Response, next: NextFunction): void {
     const key = req.ip || "unknown";
     const now = Date.now();
+    if (buckets.size > 1000) {
+      for (const [bucketKey, bucket] of buckets) {
+        if (bucket.resetAt <= now) {
+          buckets.delete(bucketKey);
+        }
+      }
+    }
     const existing = buckets.get(key);
 
     if (!existing || existing.resetAt <= now) {
@@ -48,15 +53,13 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
   };
 }
 
-export function createAgentRouter(options?: {
+export function createAgentRouter(options: {
   userAuthMiddleware?: AuthMiddleware;
-  service?: ReturnType<typeof createAgentService>;
+  service: ReturnType<typeof createAgentService>;
 }): Router {
   const router = Router();
-  const service =
-    options?.service ??
-    createAgentService(createSupabaseAgentRepository(supabase));
-  const userAuth = options?.userAuthMiddleware ?? requireUser;
+  const service = options.service;
+  const userAuth = options.userAuthMiddleware ?? requireUser;
   const agentAuth = createAgentAuthMiddleware((token) =>
     service.validateAccessToken(token)
   );

@@ -213,3 +213,6 @@ begin
     return query select v_device_id, v_code.user_id, 'ok'::text;
 end;
 $$;
+
+revoke all on function public.consume_pairing_code_and_register_device(text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.consume_pairing_code_and_register_device(text, text, text, text, text) to service_role;

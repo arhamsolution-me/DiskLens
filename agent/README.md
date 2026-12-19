@@ -13,14 +13,18 @@ make
 # Mock API client -> build/disklens-agent-mock (or build/disklens-agent-mock.exe)
 make API=mock
 
-# Build and run all unit & portability tests (uses mock API client)
-make test API=mock
+# Build and run all unit & portability tests (always links mock API client)
+make test
 ```
 
 ### Dependencies
 - **Ubuntu / Linux:** `g++`, `make`, `libcurl4-openssl-dev`, `libssl-dev`, `nlohmann-json3-dev`
 - **Windows (MSYS2 UCRT64):** `mingw-w64-ucrt-x86_64-gcc`, `mingw-w64-ucrt-x86_64-make`, `mingw-w64-ucrt-x86_64-curl`, `mingw-w64-ucrt-x86_64-openssl`, `mingw-w64-ucrt-x86_64-nlohmann-json`
   - When running `disklens-agent.exe` or `disklens-agent-mock.exe` from Command Prompt, ensure `C:\msys64\ucrt64\bin` is in `PATH` (or copy the required UCRT64/libcurl/OpenSSL DLLs beside the `.exe`).
+
+## Credential Storage
+- **Windows:** Persisted in `<DISKLENS_HOME>/data/credentials.bin`, encrypted with Windows DPAPI (`CryptProtectData` / `CryptUnprotectData`) bound to the current user account and written atomically.
+- **Linux:** Persisted in `<DISKLENS_HOME>/data/credentials.json` with owner-only (`0600`) permissions (directory `0700`), opened with `O_NOFOLLOW`, and rejected on load if group/other permissions are set.
 
 ## Configuration (`config/agent.json`)
 

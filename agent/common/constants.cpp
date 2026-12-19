@@ -17,6 +17,7 @@ inline constexpr int MIN_HEARTBEAT_SECONDS = 5;
 inline constexpr int MAX_HEARTBEAT_SECONDS = 3600;
 inline constexpr int PROGRESS_REPORT_SECONDS = 3;
 inline constexpr int HEALTH_CHECK_SECONDS = 60;
+inline constexpr int JOB_POLL_SECONDS = 5;
 
 }  // namespace disklens::constants
 

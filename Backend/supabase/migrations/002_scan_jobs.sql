@@ -23,6 +23,7 @@ CREATE INDEX IF NOT EXISTS idx_scan_jobs_device_status ON public.scan_jobs (devi
 
 ALTER TABLE public.scan_jobs ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "scan_jobs_owner_all" ON public.scan_jobs;
 CREATE POLICY "scan_jobs_owner_all" ON public.scan_jobs
   FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
@@ -38,9 +39,14 @@ AS $$
 DECLARE
   v_job_id uuid;
 BEGIN
-  IF auth.uid() IS DISTINCT FROM p_device_id THEN
-    RAISE EXCEPTION 'Agent identity does not match device'
+  IF current_user NOT IN ('service_role', 'postgres', 'supabase_admin') THEN
+    RAISE EXCEPTION 'Only trusted backend service_role may claim scan jobs'
       USING ERRCODE = '42501';
+  END IF;
+
+  IF p_device_id IS NULL THEN
+    RAISE EXCEPTION 'Device ID is required'
+      USING ERRCODE = '22023';
   END IF;
 
   IF p_lease_seconds IS NULL OR p_lease_seconds < 1 OR p_lease_seconds > 3600 THEN
@@ -51,7 +57,10 @@ BEGIN
   SELECT id INTO v_job_id
   FROM public.scan_jobs
   WHERE device_id = p_device_id
-    AND status = 'queued'
+    AND (
+      status = 'queued'
+      OR (status = 'claimed' AND lease_until IS NOT NULL AND lease_until < now())
+    )
   ORDER BY created_at ASC
   FOR UPDATE SKIP LOCKED
   LIMIT 1;
@@ -70,5 +79,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.claim_next_scan_job(uuid, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.claim_next_scan_job(uuid, integer) TO authenticated;
+REVOKE ALL ON FUNCTION public.claim_next_scan_job(uuid, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_next_scan_job(uuid, integer) TO service_role;

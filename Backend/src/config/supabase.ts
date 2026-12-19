@@ -15,6 +15,14 @@ export const supabase = createClient(
   },
 );
 
+export const supabaseAdmin = createClient(
+  env.supabaseUrl,
+  env.supabaseServiceRoleKey,
+  {
+    auth: authOptions,
+  },
+);
+
 export function createUserSupabaseClient(accessToken: string) {
   if (!accessToken.trim()) {
     throw new Error('A verified user access token is required');

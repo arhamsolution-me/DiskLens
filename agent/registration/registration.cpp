@@ -80,6 +80,10 @@ RegistrationResult registerDevice(const DeviceInfo& info,
     const HttpResponse response = api::post("/api/agents/register", body, "");
     if (!verifyRegistration(response, result)) return result;
 
+    if (!auth::authenticateAgent(result.enrollmentToken, result.agentId)) {
+        return RegistrationResult{};
+    }
+
     // Sirf agentId save hota hai, token nahi
     std::ofstream file(savedFile(dataDirectory), std::ios::trunc);
     file << Json{{"agentId", result.agentId}}.dump(4) << '\n';

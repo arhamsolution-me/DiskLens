@@ -1,6 +1,7 @@
 #include "../common/declarations.cpp"
 
 #include <cassert>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -10,9 +11,19 @@
 namespace fs = std::filesystem;
 using namespace disklens;
 
+static void setEnvVar(const char* name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
+}
+
 namespace disklens::mock {
 void setResponse(int status, const std::string& body);
 void reset();
+std::string lastPath();
+std::string lastBody();
 }
 
 static void writeConfig(const fs::path& cfgPath,
@@ -40,6 +51,7 @@ int main() {
     fs::create_directories(base / "config", ec);
     fs::create_directories(base / "data", ec);
     fs::create_directories(base / "logs", ec);
+    setEnvVar("DISKLENS_HOME", base.string());
     const fs::path scanRoot = base / "allowed";
     const fs::path scanSub = scanRoot / "folder";
     const fs::path outsideDir = base / "outside";
@@ -140,6 +152,21 @@ int main() {
     // 7. Non-2xx from backend get("/api/agents/jobs/next") fails cleanly
     mock::setResponse(500, R"({"jobId":"job-from-500","command":"QUICK_SCAN","scanMode":"quick_scan"})");
     assert(!jobs::startJob());
+    mock::reset();
+
+    // 7b. Backend-fetched job failing validation reports terminal "failed" so DB claim isn't stuck
+    {
+        std::string escapedOutside;
+        for (char ch : outsideDir.string()) {
+            if (ch == '\\') escapedOutside += "\\\\";
+            else escapedOutside.push_back(ch);
+        }
+        mock::setResponse(200, std::string(R"({"jobId":"job-bad-backend","command":"scan","scanMode":"custom_scan","path":")") +
+                               escapedOutside + R"("})");
+    }
+    assert(!jobs::startJob());
+    assert(mock::lastPath() == "/api/jobs/job-bad-backend/progress");
+    assert(mock::lastBody().find("\"failed\"") != std::string::npos);
     mock::reset();
 
     // 8. Auth & Pairing must NOT fake success

@@ -14,6 +14,34 @@ test('health endpoint returns an OK response', async () => {
   assert.deepEqual(response.body, { status: 'ok' });
 });
 
+test('agent and job API routes are mounted in the live app', async () => {
+  const invalidRegistration = await request(app)
+    .post('/api/agents/register')
+    .send({});
+  assert.equal(invalidRegistration.status, 400);
+
+  const unauthenticatedHeartbeat = await request(app)
+    .post('/api/agents/heartbeat')
+    .send({ agentId: 'device-1', status: 'online' });
+  assert.equal(unauthenticatedHeartbeat.status, 401);
+
+  const unauthenticatedJobList = await request(app).get('/api/jobs');
+  assert.equal(unauthenticatedJobList.status, 401);
+
+  const unauthenticatedClaim = await request(app).get('/api/agents/jobs/next');
+  assert.equal(unauthenticatedClaim.status, 401);
+
+  const unauthenticatedProgress = await request(app)
+    .post('/api/jobs/44444444-4444-4444-8444-444444444444/progress')
+    .send({ status: 'started', progress: 0 });
+  assert.equal(unauthenticatedProgress.status, 401);
+
+  const unauthenticatedResults = await request(app).get(
+    '/api/jobs/44444444-4444-4444-8444-444444444444/results',
+  );
+  assert.equal(unauthenticatedResults.status, 401);
+});
+
 test('unknown routes use the standard not-found error shape', async () => {
   const response = await request(app).get('/missing');
 

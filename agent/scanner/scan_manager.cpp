@@ -22,6 +22,8 @@ struct ScanManagerState {
     bool scanPaused = false;
     bool processLaunched = false;
     int lastProgress = 0;
+    uint64_t lastFilesScanned = 0;
+    uint64_t lastBytesScanned = 0;
     string executablePath;
     string currentJobId;
     string currentPath;
@@ -185,6 +187,8 @@ bool startScan(const string& jobId,
     scanState.currentPath = path;
     scanState.currentScanMode = mode;
     scanState.lastProgress = 0;
+    scanState.lastFilesScanned = 0;
+    scanState.lastBytesScanned = 0;
     scanState.lastProgressPoll = chrono::steady_clock::now();
 
     cout << json({{"module", "scan_manager"}, {"action", "startScan"}, {"status", "started"}, {"jobId", jobId}}).dump() << endl;
@@ -260,7 +264,10 @@ int getProgress(const string& jobId) {
 
     string crashedJobId;
     string completedJobId;
+    bool shouldStopProcess = false;
     int progressToReturn = -1;
+    uint64_t filesScanned = 0;
+    uint64_t bytesScanned = 0;
     bool shouldForwardProgress = false;
 
     {
@@ -302,15 +309,37 @@ int getProgress(const string& jobId) {
                     try {
                         json parsed = json::parse(resp);
                         if (parsed.value("status", "") == "ok" && parsed.contains("progress")) {
-                            scanState.lastProgress = clamp(parsed["progress"].get<int>(), 0, 99);
-                            scanState.lastProgressPoll = now;
-                            shouldForwardProgress = true;
+                            const int reportedPct = parsed["progress"].get<int>();
+                            if (parsed.contains("filesScanned") && parsed["filesScanned"].is_number_unsigned()) {
+                                scanState.lastFilesScanned = parsed["filesScanned"].get<uint64_t>();
+                            }
+                            if (parsed.contains("bytesScanned") && parsed["bytesScanned"].is_number_unsigned()) {
+                                scanState.lastBytesScanned = parsed["bytesScanned"].get<uint64_t>();
+                            }
+                            if (parsed.value("finished", false)) {
+                                scanState.lastProgress = 100;
+                                completedJobId = scanState.currentJobId;
+                                shouldStopProcess = scanState.processLaunched;
+                                scanState.scanActive = false;
+                                scanState.scanPaused = false;
+                                scanState.processLaunched = false;
+                                scanState.currentJobId.clear();
+                                progressToReturn = 100;
+                            } else {
+                                scanState.lastProgress = clamp(reportedPct, 0, 99);
+                                scanState.lastProgressPoll = now;
+                                shouldForwardProgress = true;
+                            }
                         }
                     } catch (...) {
                     }
                 }
             }
-            progressToReturn = scanState.lastProgress;
+            if (completedJobId.empty()) {
+                progressToReturn = scanState.lastProgress;
+            }
+            filesScanned = scanState.lastFilesScanned;
+            bytesScanned = scanState.lastBytesScanned;
         }
     }
 
@@ -326,6 +355,12 @@ int getProgress(const string& jobId) {
         if (exchangeScanData("RESULTS", completedJobId, resultsResp)) {
             try {
                 json parsed = json::parse(resultsResp);
+                if (parsed.contains("filesScanned") && parsed["filesScanned"].is_number_unsigned()) {
+                    filesScanned = parsed["filesScanned"].get<uint64_t>();
+                }
+                if (parsed.contains("bytesScanned") && parsed["bytesScanned"].is_number_unsigned()) {
+                    bytesScanned = parsed["bytesScanned"].get<uint64_t>();
+                }
                 if (parsed.contains("records") && parsed["records"].is_array()) {
                     for (const auto& rec : parsed["records"]) {
                         records.push_back(rec.dump());
@@ -334,21 +369,28 @@ int getProgress(const string& jobId) {
             } catch (...) {
             }
         }
+        string stopResp;
+        exchangeScanData("STOP", completedJobId, stopResp);
+        if (shouldStopProcess) {
+            terminateScanner();
+        }
         ScanProgress progressUpdate;
         progressUpdate.jobId = completedJobId;
+        progressUpdate.filesScanned = filesScanned;
+        progressUpdate.bytesScanned = bytesScanned;
         progressUpdate.percent = 100;
         reporting::updateScanProgress(progressUpdate);
         reporting::reportProgress("");
         reporting::reportResults(completedJobId, records);
         reporting::reportCompleted(completedJobId, "completed");
-        string stopResp;
-        exchangeScanData("STOP", completedJobId, stopResp);
         return 100;
     }
 
     if (shouldForwardProgress && progressToReturn >= 0) {
         ScanProgress progressUpdate;
         progressUpdate.jobId = jobId;
+        progressUpdate.filesScanned = filesScanned;
+        progressUpdate.bytesScanned = bytesScanned;
         progressUpdate.percent = progressToReturn;
         reporting::updateScanProgress(progressUpdate);
         reporting::reportProgress("");

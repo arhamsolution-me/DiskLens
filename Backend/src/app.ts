@@ -1,12 +1,16 @@
 import express from 'express';
-import { supabase } from './config/supabase.ts';
+import { supabaseAdmin } from './config/supabase.ts';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.ts';
 import { requireUser } from './middleware/user-auth.middleware.ts';
+import { createAgentRouter } from './modules/agents/agent.routes.ts';
 import { createAgentAuthMiddleware } from './modules/agents/agent-auth.middleware.ts';
 import {
   createAgentService,
   createSupabaseAgentRepository,
 } from './modules/agents/agent.service.ts';
+import { JobController } from './modules/jobs/job.controller.ts';
+import { createJobRouter } from './modules/jobs/job.routes.ts';
+import { createSupabaseJobsClient, JobService } from './modules/jobs/job.service.ts';
 import { ResultController } from './modules/results/result.controller.ts';
 import { createResultRouter } from './modules/results/result.routes.ts';
 import {
@@ -23,12 +27,27 @@ app.get('/health', (_request, response) => {
   response.status(200).json({ status: 'ok' });
 });
 
-const agentService = createAgentService(createSupabaseAgentRepository(supabase));
+const agentService = createAgentService(createSupabaseAgentRepository(supabaseAdmin));
 const requireAgentAuth = createAgentAuthMiddleware((token) =>
   agentService.validateAccessToken(token),
 );
 
-const resultService = new ResultService(createSupabaseResultsClient(supabase));
+const jobService = new JobService(createSupabaseJobsClient(supabaseAdmin));
+const resultService = new ResultService(createSupabaseResultsClient(supabaseAdmin));
+app.use(
+  '/api',
+  createAgentRouter({
+    service: agentService,
+    userAuthMiddleware: requireUser,
+  }),
+);
+app.use(
+  '/api',
+  createJobRouter(new JobController(jobService), {
+    requireUserAuth: requireUser,
+    requireAgentAuth,
+  }),
+);
 const resultController = new ResultController(resultService);
 app.use(
   '/api',

@@ -102,7 +102,13 @@ HttpResponse post(const std::string& path, const std::string& body,
     body_ = body;
     if (useForced) return forced;
     if (path == "/api/agents/register") {
-        return {201, R"({"agentId":"mock-agent-1","enrollmentToken":"mock-token"})", ""};
+        return {201, R"({"agentId":"mock-agent-1","enrollmentToken":"mock-enrollment-token-123456"})", ""};
+    }
+    if (path == "/api/agents/authenticate" || path == "/api/agents/refresh") {
+        return {200, R"({"agentId":"mock-agent-1","accessToken":"mock-access-token-123456","refreshToken":"mock-refresh-token-123456","expiresIn":900})", ""};
+    }
+    if (path == "/api/agents/jobs/next") {
+        return {204, "", ""};
     }
     return {200, "{}", ""};
 }

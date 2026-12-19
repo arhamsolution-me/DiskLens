@@ -264,6 +264,8 @@ struct AgentSession {
 
 bool validateCredential(const std::string& credential);
 bool authenticateAgent();
+bool authenticateAgent(const std::string& enrollmentToken,
+                       const std::string& agentId);
 bool refreshCredential();
 void revokeCredential();
 
