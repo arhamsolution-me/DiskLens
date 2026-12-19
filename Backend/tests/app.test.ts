@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import express from 'express';
+import request from 'supertest';
+import { app } from '../src/app.ts';
+import { errorHandler } from '../src/middleware/error-handler.ts';
+import { requireUser } from '../src/middleware/user-auth.middleware.ts';
+import { ApiError } from '../src/utils/api-error.ts';
+
+test('health endpoint returns an OK response', async () => {
+  const response = await request(app).get('/health');
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { status: 'ok' });
+});
+
+test('unknown routes use the standard not-found error shape', async () => {
+  const response = await request(app).get('/missing');
+
+  assert.equal(response.status, 404);
+  assert.deepEqual(response.body, {
+    error: {
+      code: 'not_found',
+      message: 'The requested resource was not found',
+    },
+  });
+});
+
+test('protected routes reject requests without a bearer token', async () => {
+  const protectedApp = express();
+  protectedApp.get('/protected', requireUser, (_request, response) => {
+    response.sendStatus(204);
+  });
+  protectedApp.use(errorHandler);
+
+  const response = await request(protectedApp).get('/protected');
+
+  assert.equal(response.status, 401);
+  assert.equal(response.body.error.code, 'unauthorized');
+});
+
+test('known API errors return their status and safe error envelope', async () => {
+  const errorApp = express();
+  errorApp.get('/forbidden', (_request, _response, next) => {
+    next(new ApiError(403, 'forbidden', 'Access denied'));
+  });
+  errorApp.use(errorHandler);
+
+  const response = await request(errorApp).get('/forbidden');
+
+  assert.equal(response.status, 403);
+  assert.deepEqual(response.body, {
+    error: {
+      code: 'forbidden',
+      message: 'Access denied',
+    },
+  });
+});

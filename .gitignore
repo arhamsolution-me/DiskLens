@@ -2,6 +2,11 @@ agent/build/
 agent/data/
 agent/logs/
 agent/config/
+
+# Local environment variables and credentials
+.env
+Backend/node_modules/
+Backend/dist/
 .vscode/c_cpp_properties.json
 
 agent/build/
