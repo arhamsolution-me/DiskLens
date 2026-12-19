@@ -1,0 +1,16 @@
+agent/build/
+agent/data/
+agent/logs/
+agent/config/
+.vscode/c_cpp_properties.json
+
+# Environment variables & secrets (never commit .env)
+.env
+*.env.local
+Backend/.env
+Frontend/.env
+
+# Node dependencies
+Backend/node_modules/
+Frontend/node_modules/
+node_modules/
