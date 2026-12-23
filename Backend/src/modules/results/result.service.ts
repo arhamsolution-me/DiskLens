@@ -296,8 +296,30 @@ export class ResultService {
     const requestedStatus = mapAgentStatusToJobStatus(input.status);
     const nextStatus: JobStatus = requestedStatus ?? (job.status === 'claimed' ? 'running' : job.status);
 
-    // Idempotent retry of the same terminal state
+    // Idempotent retry of the same terminal state, or graceful cancel acknowledgement while agent uploads partial results
     if (TERMINAL_STATUSES.has(job.status)) {
+      if (job.status === 'cancelled') {
+        const mergedFiles = Math.max(job.files_scanned, input.filesScanned ?? 0);
+        const mergedBytes = Math.max(job.bytes_scanned, input.bytesScanned ?? 0);
+        if (mergedFiles !== job.files_scanned || mergedBytes !== job.bytes_scanned) {
+          await this.db
+            .from('scan_jobs')
+            .update({
+              files_scanned: mergedFiles,
+              bytes_scanned: mergedBytes,
+            })
+            .eq('id', jobId)
+            .eq('device_id', deviceId);
+        }
+        return {
+          jobId: job.id,
+          status: 'cancelled',
+          progress: job.progress,
+          filesScanned: mergedFiles,
+          bytesScanned: mergedBytes,
+          completedAt: job.completed_at,
+        };
+      }
       if (requestedStatus === job.status) {
         return {
           jobId: job.id,
@@ -410,7 +432,7 @@ export class ResultService {
       throw new ResultServiceError(403, 'FORBIDDEN', 'Agent does not own this scan job');
     }
 
-    if (job.status !== 'claimed' && job.status !== 'running') {
+    if (job.status !== 'claimed' && job.status !== 'running' && job.status !== 'cancelled') {
       throw new ResultServiceError(
         409,
         'JOB_NOT_ACCEPTING_RESULTS',

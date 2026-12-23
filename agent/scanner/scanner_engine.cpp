@@ -269,6 +269,31 @@ bool tryGetFileId(const fs::path& p, InodeKey& outKey) {
 
 void runScanJob(json payload) {
     const std::vector<fs::path> roots = resolveScanRoots(payload);
+    const bool includeHidden = payload.value("includeHidden", true);
+    const bool hashDuplicates = payload.value("hashDuplicates", true);
+    const bool ignorePackages = payload.value("ignorePackages", true);
+
+    static const std::unordered_set<std::string> kPackageDirs = {
+        "node_modules", ".venv", "venv", "__pycache__", "site-packages",
+        "dist", "build", ".git", ".cargo", ".npm", ".pnpm-store",
+        ".gradle", "target", "vendor", "packages", "pods", "bower_components"
+    };
+
+    auto isHiddenName = [](const fs::path& p) -> bool {
+        const std::string name = p.filename().u8string();
+        if (!name.empty() && name[0] == '.') return true;
+#ifdef _WIN32
+        const DWORD attrs = ::GetFileAttributesW(p.wstring().c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_HIDDEN)) return true;
+#endif
+        return false;
+    };
+
+    auto isPackageDir = [&](const fs::path& p) -> bool {
+        if (!ignorePackages) return false;
+        const std::string name = toLowerCopy(p.filename().u8string());
+        return kPackageDirs.count(name) > 0;
+    };
 
     std::vector<std::string> normalizedSkips;
     if (payload.contains("skipPaths") && payload["skipPaths"].is_array()) {
@@ -307,7 +332,11 @@ void runScanJob(json payload) {
         std::lock_guard<std::mutex> stateLock(gState.mtx);
         gState.filesScanned = collected.size();
         gState.bytesScanned = totalBytes;
-        gState.progress = std::min(50, static_cast<int>((collected.size() % 50) + 1));
+        const int walkPct = static_cast<int>(
+            std::min<std::uint64_t>(49, (collected.size() * 49) / (collected.size() + 2000)));
+        if (walkPct > gState.progress) {
+            gState.progress = walkPct;
+        }
     };
 
     // Pass 1: Multithreaded directory walker (POSIX opendir/readdir/lstat on Linux)
@@ -349,9 +378,11 @@ void runScanJob(json payload) {
                     }
                     const fs::path p = it->path();
                     if (shouldSkipPath(p, normalizedSkips)) continue;
+                    if (!includeHidden && isHiddenName(p)) continue;
                     std::error_code tec;
                     if (it->is_symlink(tec)) continue;
                     if (it->is_directory(tec)) {
+                        if (isPackageDir(p)) continue;
                         queue.push(p);
                     } else if (it->is_regular_file(tec)) {
                         const auto sz = it->file_size(tec);
@@ -394,30 +425,35 @@ void runScanJob(json payload) {
     }
 
     // Pass 2: Hash comparison only for files sharing the same byte size
-    std::vector<std::size_t> candidateIndices;
-    for (const auto& kv : sizeBuckets) {
-        if (kv.second.size() > 1) {
-            candidateIndices.insert(candidateIndices.end(), kv.second.begin(), kv.second.end());
-        }
-    }
-
     std::unordered_map<std::string, std::vector<std::size_t>> hashGroups;
-    const std::size_t totalCandidates = candidateIndices.size();
-    for (std::size_t i = 0; i < totalCandidates; ++i) {
-        if (!waitIfPausedOrStopped()) break;
-
-        const std::size_t idx = candidateIndices[i];
-        const std::string digest = computeSha256(fs::u8path(collected[idx].path));
-        if (!digest.empty()) {
-            collected[idx].hash = digest;
-            const std::string groupKey = std::to_string(collected[idx].size) + ":" + digest;
-            hashGroups[groupKey].push_back(idx);
+    if (hashDuplicates) {
+        std::vector<std::size_t> candidateIndices;
+        for (const auto& kv : sizeBuckets) {
+            if (kv.second.size() > 1) {
+                candidateIndices.insert(candidateIndices.end(), kv.second.begin(), kv.second.end());
+            }
         }
 
-        std::lock_guard<std::mutex> lock(gState.mtx);
-        if (totalCandidates > 0) {
-            const int hashPct = static_cast<int>(((i + 1) * 49) / totalCandidates);
-            gState.progress = std::clamp(50 + hashPct, 50, 99);
+        const std::size_t totalCandidates = candidateIndices.size();
+        for (std::size_t i = 0; i < totalCandidates; ++i) {
+            if (!waitIfPausedOrStopped()) break;
+
+            const std::size_t idx = candidateIndices[i];
+            const std::string digest = computeSha256(fs::u8path(collected[idx].path));
+            if (!digest.empty()) {
+                collected[idx].hash = digest;
+                const std::string groupKey = std::to_string(collected[idx].size) + ":" + digest;
+                hashGroups[groupKey].push_back(idx);
+            }
+
+            std::lock_guard<std::mutex> lock(gState.mtx);
+            if (totalCandidates > 0) {
+                const int hashPct = static_cast<int>(((i + 1) * 49) / totalCandidates);
+                const int nextPct = std::clamp(50 + hashPct, 50, 99);
+                if (nextPct > gState.progress) {
+                    gState.progress = nextPct;
+                }
+            }
         }
     }
 
@@ -451,10 +487,14 @@ void runScanJob(json payload) {
     gState.finished = true;
 }
 
-json buildResultsJson() {
+json buildResultsJson(std::size_t offset = 0, std::size_t limit = 0) {
     std::lock_guard<std::mutex> lock(gState.mtx);
+    const std::size_t totalRecords = gState.records.size();
+    const std::size_t start = std::min(offset, totalRecords);
+    const std::size_t end = (limit > 0) ? std::min(totalRecords, start + limit) : totalRecords;
     json recordsArr = json::array();
-    for (const auto& rec : gState.records) {
+    for (std::size_t i = start; i < end; ++i) {
+        const auto& rec = gState.records[i];
         json item = {
             {"name", rec.name},
             {"path", rec.path},
@@ -478,8 +518,11 @@ json buildResultsJson() {
         {"jobId", gState.jobId},
         {"filesScanned", gState.filesScanned},
         {"bytesScanned", gState.bytesScanned},
+        {"totalRecords", totalRecords},
+        {"offset", start},
+        {"hasMore", end < totalRecords},
         {"records", recordsArr},
-        {"duplicates", gState.duplicateGroups}
+        {"duplicates", (start == 0) ? gState.duplicateGroups : json::array()}
     });
 }
 
@@ -586,7 +629,39 @@ int runScannerEngineWorker() {
                     gWorker.join();
                 }
             }
-            std::cout << buildResultsJson().dump() << std::endl;
+            std::size_t offset = 0;
+            std::size_t limit = 0;
+            if (payload.is_object()) {
+                if (payload.contains("offset") && payload["offset"].is_number_unsigned()) {
+                    offset = payload["offset"].get<std::size_t>();
+                }
+                if (payload.contains("limit") && payload["limit"].is_number_unsigned()) {
+                    limit = payload["limit"].get<std::size_t>();
+                }
+            }
+            std::cout << buildResultsJson(offset, limit).dump() << std::endl;
+            continue;
+        }
+
+        if (cmd == "STOP_COLLECT") {
+            {
+                std::lock_guard<std::mutex> lock(gState.mtx);
+                gState.stopRequested = true;
+            }
+            gState.cv.notify_all();
+            if (gWorker.joinable()) {
+                gWorker.join();
+            }
+            std::lock_guard<std::mutex> lock(gState.mtx);
+            std::cout << json({
+                {"status", "ok"},
+                {"command", "STOP_COLLECT"},
+                {"jobId", gState.jobId},
+                {"filesScanned", gState.filesScanned},
+                {"bytesScanned", gState.bytesScanned},
+                {"totalRecords", gState.records.size()},
+                {"finished", true}
+            }).dump() << std::endl;
             continue;
         }
 

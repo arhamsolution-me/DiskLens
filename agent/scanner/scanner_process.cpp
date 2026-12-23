@@ -646,7 +646,7 @@ bool receiveFromScanner(string& outMessage, int timeoutMs) {
         return false;
     }
 
-    constexpr size_t kMaxBufferBytes = 1024 * 1024;
+    constexpr size_t kMaxBufferBytes = 32ULL * 1024 * 1024;
     const auto deadline = chrono::steady_clock::now() + chrono::milliseconds(timeoutMs);
 
 #ifdef _WIN32
@@ -654,7 +654,7 @@ bool receiveFromScanner(string& outMessage, int timeoutMs) {
         return false;
     }
 
-    char buf[4096];
+    char buf[65536];
     for (;;) {
         DWORD avail = 0;
         if (!::PeekNamedPipe(processState.hStdoutRead, nullptr, 0, nullptr, &avail, nullptr)) {
@@ -710,7 +710,7 @@ bool receiveFromScanner(string& outMessage, int timeoutMs) {
         return false;
     }
 
-    char buf[4096];
+    char buf[65536];
     for (;;) {
         const auto now = chrono::steady_clock::now();
         int remainingMs = static_cast<int>(

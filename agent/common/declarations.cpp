@@ -327,14 +327,25 @@ bool executeScheduledJob();
 
 }  // namespace disklens::jobs
 
+// ----- jobs/trash_manager.cpp -----
+namespace disklens::trash {
+
+bool pollAndHandleTrashRequest();
+
+}  // namespace disklens::trash
+
 // ----- scanner/ (Developer 4) -----
 namespace disklens::scanner {
 
 bool initializeScanner(const std::string& scannerExecutablePath);
 bool startScan(const std::string& jobId, const std::string& path,
-               const std::string& scanMode);
+               const std::string& scanMode,
+               bool includeHidden = true,
+               bool hashDuplicates = true,
+               bool ignorePackages = true);
 bool pauseScan(const std::string& jobId);
 bool stopScan(const std::string& jobId);
+bool stopAndCollectResults(const std::string& jobId);
 int getProgress(const std::string& jobId);
 
 bool launchScanner(const std::string& executablePath,

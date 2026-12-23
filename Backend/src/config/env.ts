@@ -1,12 +1,12 @@
 import 'dotenv/config';
 
-const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseUrl = process.env.SUPABASE_URL?.trim();
 const supabaseApiKey =
   process.env.SUPABASE_PUBLISHABLE_KEY?.trim() ||
   process.env.SUPABASE_ANON_KEY?.trim();
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-const port = Number(process.env.PORT ?? 3000);
-const nodeEnv = process.env.NODE_ENV ?? 'development';
+const port = Number((process.env.PORT ?? '3000').trim());
+const nodeEnv = (process.env.NODE_ENV ?? 'development').trim();
 
 if (!supabaseUrl) {
   throw new Error('SUPABASE_URL is required');

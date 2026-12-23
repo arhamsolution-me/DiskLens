@@ -18,3 +18,4 @@ agent/config/
 .env
 .env.*
 !.env.example
+.vercel

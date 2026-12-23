@@ -1,3 +1,5 @@
+import path from "node:path";
+import fs from "node:fs";
 import {
   Router,
   type NextFunction,
@@ -69,7 +71,19 @@ export function createAgentRouter(options: {
   const registerRateLimit = createRateLimiter(10, 60_000);
   const authRateLimit = createRateLimiter(20, 60_000);
 
-  // User-facing pairing code generation
+  // User-facing agent listing, protected download & pairing code generation
+  router.get("/agents", userAuth, controller.listAgents);
+  router.get("/agents/download", userAuth, (_req: Request, res: Response) => {
+    const filePath = path.resolve(process.cwd(), "Backend/assets/disklens-agent.exe");
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: { code: "NOT_FOUND", message: "Agent binary not found" } });
+      return;
+    }
+    res.setHeader("Content-Type", "application/x-msdos-program");
+    res.setHeader("Content-Disposition", 'attachment; filename="disklens-agent.exe"');
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    fs.createReadStream(filePath).pipe(res);
+  });
   router.post(
     "/pairing-codes",
     userAuth,

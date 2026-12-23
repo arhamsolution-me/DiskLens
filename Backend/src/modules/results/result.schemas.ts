@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const MAX_RESULTS_BATCH_SIZE = 500;
 export const MAX_EVENT_TYPE_LENGTH = 64;
 export const MAX_ERROR_MESSAGE_LENGTH = 1000;
-export const MAX_PAGE_SIZE = 200;
+export const MAX_PAGE_SIZE = 1000;
 
 export const DISALLOWED_METADATA_KEYS = new Set([
   'content',

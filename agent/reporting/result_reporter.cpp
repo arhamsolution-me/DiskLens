@@ -61,7 +61,7 @@ bool reportScanStarted(const string& jobId) {
         return false;
     }
 
-    cout << payload << endl;
+    cout << "[SCAN] Reported start for job " << jobId << endl;
     return true;
 }
 
@@ -161,7 +161,7 @@ bool reportResults(const string& jobId, const vector<string>& fileRecords) {
             cerr << json({{"module", "result_reporter"}, {"action", "reportResults"}, {"status", "queued_retry"}, {"jobId", jobId}}).dump() << endl;
             allSent = false;
         } else {
-            cout << payload << endl;
+            cout << "[RESULTS] Uploaded " << batchFiles.size() << " file record(s) for job " << jobId << endl;
         }
         if (total == 0) break;
     }
@@ -223,7 +223,7 @@ bool reportCompleted(const string& jobId, const string& finalStatus) {
         return false;
     }
 
-    cout << payload << endl;
+    cout << "[SCAN] Job " << jobId << " -> " << status << " (" << progressValue << "%)" << endl;
     return true;
 }
 

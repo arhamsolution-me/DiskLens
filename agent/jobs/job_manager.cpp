@@ -34,6 +34,8 @@ struct JobRecord {
 mutex jobMutex;
 unordered_map<string, JobRecord> jobStore;
 string activeJobId;
+string lastLoggedJobId;
+int lastLoggedProgress = -1;
 
 bool isValidScanMode(const string& scanMode) {
     return scanMode == "quick_scan" ||
@@ -132,6 +134,12 @@ bool createJob(const string& jobData) {
 
     if (scanMode == "quick_scan" && path.empty()) {
         path = defaultQuickScanPath();
+    } else if (scanMode == "full_scan" && path.empty()) {
+#ifdef _WIN32
+        path = "C:\\";
+#else
+        path = "/";
+#endif
     } else if (scanMode == "full_scan" && !userPermission) {
         security::rejectCommand(command, "Full scan requires user permission");
         reporting::reportError(jobId, "Full scan requires user permission", "");
@@ -202,14 +210,36 @@ bool startJob() {
             lock.lock();
 
             if (currentProgress >= 0 && currentProgress < 100) {
-                json errOut = {
-                    {"module", "job_manager"},
-                    {"action", "startJob"},
-                    {"status", "error"},
-                    {"message", "Another job is already active"},
-                    {"activeJobId", activeJobId}
-                };
-                cerr << errOut.dump() << endl;
+                HttpResponse stResp = api::get("/api/agents/jobs/" + currentActive + "/status", "");
+                if (stResp.status == 401 && auth::authenticateAgent()) {
+                    stResp = api::get("/api/agents/jobs/" + currentActive + "/status", "");
+                }
+                if (stResp.status >= 200 && stResp.status < 300 && !stResp.body.empty()) {
+                    try {
+                        json stJson = json::parse(stResp.body);
+                        if (stJson.value("status", "") == "cancelled") {
+                            lock.unlock();
+                            scanner::stopAndCollectResults(currentActive);
+                            lock.lock();
+                            auto it = jobStore.find(currentActive);
+                            if (it != jobStore.end()) {
+                                it->second.status = JobStatus::CANCELLED;
+                            }
+                            if (activeJobId == currentActive) {
+                                activeJobId.clear();
+                                lastLoggedJobId.clear();
+                                lastLoggedProgress = -1;
+                            }
+                            return false;
+                        }
+                    } catch (...) {
+                    }
+                }
+                if (lastLoggedJobId != activeJobId || lastLoggedProgress != currentProgress) {
+                    cout << "[SCAN] " << currentProgress << "% running (" << activeJobId << ")" << endl;
+                    lastLoggedJobId = activeJobId;
+                    lastLoggedProgress = currentProgress;
+                }
                 return false;
             }
 
@@ -224,6 +254,8 @@ bool startJob() {
             }
             if (activeJobId == currentActive) {
                 activeJobId.clear();
+                lastLoggedJobId.clear();
+                lastLoggedProgress = -1;
             }
         }
     }
@@ -255,13 +287,6 @@ bool startJob() {
     }
 
     if (jobData.empty()) {
-        json infoOut = {
-            {"module", "job_manager"},
-            {"action", "startJob"},
-            {"status", "idle"},
-            {"message", "No job available"}
-        };
-        cout << infoOut.dump() << endl;
         return false;
     }
 
@@ -271,6 +296,9 @@ bool startJob() {
     string path;
     string scanMode = "quick_scan";
     bool userPermission = false;
+    bool includeHidden = true;
+    bool hashDuplicates = true;
+    bool ignorePackages = true;
 
     try {
         job = json::parse(jobData);
@@ -286,6 +314,12 @@ bool startJob() {
         }
         if (job.contains("userPermission") && job["userPermission"].is_boolean()) {
             userPermission = job["userPermission"].get<bool>();
+        }
+        if (job.contains("options") && job["options"].is_object()) {
+            const auto& opts = job["options"];
+            includeHidden = opts.value("includeHidden", true);
+            hashDuplicates = opts.value("hashDuplicates", true);
+            ignorePackages = opts.value("ignorePackages", true);
         }
     } catch (...) {
         reporting::reportError("", "Invalid job data received", "");
@@ -304,6 +338,12 @@ bool startJob() {
 
     if (scanMode == "quick_scan" && path.empty()) {
         path = defaultQuickScanPath();
+    } else if (scanMode == "full_scan" && path.empty()) {
+#ifdef _WIN32
+        path = "C:\\";
+#else
+        path = "/";
+#endif
     }
 
     // Validate backend-fetched jobs before executing
@@ -356,7 +396,7 @@ bool startJob() {
         return false;
     }
 
-    if (!scanner::startScan(jobId, path, scanMode)) {
+    if (!scanner::startScan(jobId, path, scanMode, includeHidden, hashDuplicates, ignorePackages)) {
         lock_guard<mutex> lock(jobMutex);
         jobStore[jobId].status = JobStatus::FAILED;
         activeJobId.clear();
@@ -372,13 +412,7 @@ bool startJob() {
 
     reporting::reportScanStarted(jobId);
 
-    json okOut = {
-        {"module", "job_manager"},
-        {"action", "startJob"},
-        {"status", "running"},
-        {"jobId", jobId}
-    };
-    cout << okOut.dump() << endl;
+    cout << "[SCAN] Started " << scanMode << " on " << path << " (job " << jobId << ")" << endl;
     return true;
 }
 

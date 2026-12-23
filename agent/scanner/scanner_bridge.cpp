@@ -33,9 +33,13 @@ struct BridgeState {
     bool initialized = false;
     bool running = false;
     bool paused = false;
+    bool finished = false;
     int progressPercent = 0;
     long long filesScanned = 0;
     long long bytesScanned = 0;
+    long long totalRecords = 0;
+    long long offset = 0;
+    bool hasMore = false;
     string activeJobId;
     string lastResultsJobId;
     string scannerTarget;
@@ -69,6 +73,18 @@ void applyScannerMessage(const json& msg) {
     }
     if (msg.contains("records") && msg["records"].is_array()) {
         bridgeState.results = msg["records"];
+    }
+    if (msg.contains("totalRecords") && msg["totalRecords"].is_number_integer()) {
+        bridgeState.totalRecords = max(0LL, msg["totalRecords"].get<long long>());
+    }
+    if (msg.contains("offset") && msg["offset"].is_number_integer()) {
+        bridgeState.offset = max(0LL, msg["offset"].get<long long>());
+    }
+    if (msg.contains("hasMore") && msg["hasMore"].is_boolean()) {
+        bridgeState.hasMore = msg["hasMore"].get<bool>();
+    }
+    if (msg.contains("finished") && msg["finished"].is_boolean()) {
+        bridgeState.finished = msg["finished"].get<bool>();
     }
 }
 
@@ -120,8 +136,9 @@ bool exchangeScanData(const string& command,
     });
 
     if (cmd != "INIT" && cmd != "START" && cmd != "PAUSE" &&
-        cmd != "RESUME" && cmd != "STOP" && cmd != "PROGRESS" &&
-        cmd != "RESULTS" && cmd != "PING" && cmd != "ATTACH_PIPE") {
+        cmd != "RESUME" && cmd != "STOP" && cmd != "STOP_COLLECT" &&
+        cmd != "PROGRESS" && cmd != "RESULTS" && cmd != "PING" &&
+        cmd != "ATTACH_PIPE") {
         json errJson = {
             {"status", "error"},
             {"code", "DISALLOWED_COMMAND"},
@@ -269,6 +286,7 @@ bool exchangeScanData(const string& command,
         bridgeState.progressPercent = 0;
         bridgeState.filesScanned = 0;
         bridgeState.bytesScanned = 0;
+        bridgeState.finished = false;
         bridgeState.activeJobId.clear();
         bridgeState.lastResultsJobId.clear();
         bridgeState.results = json::array();
@@ -302,6 +320,7 @@ bool exchangeScanData(const string& command,
         bridgeState.progressPercent = 0;
         bridgeState.filesScanned = 0;
         bridgeState.bytesScanned = 0;
+        bridgeState.finished = false;
         bridgeState.results = json::array();
         if (bridgeState.ipcPipePath.empty() && monitorScanner() == 1) {
             sendToScanner(requestText);
@@ -333,6 +352,36 @@ bool exchangeScanData(const string& command,
             sendToScanner(requestText);
         }
         outResponse = json({{"status", "ok"}, {"command", "RESUME"}, {"running", true}}).dump();
+        return true;
+    }
+
+    if (cmd == "STOP_COLLECT") {
+        if (!bridgeState.running) {
+            outResponse = json({{"status", "error"}, {"message", "No active scan to stop"}}).dump();
+            return false;
+        }
+        const string effectiveJobId = bridgeState.activeJobId;
+        bridgeState.lastResultsJobId = effectiveJobId;
+        if (bridgeState.ipcPipePath.empty() && monitorScanner() == 1) {
+            if (sendToScanner(requestText)) {
+                bool gotMatch = false;
+                json errMsg;
+                pollScannerResponses(15000, "finished", gotMatch, errMsg);
+            }
+        }
+        bridgeState.running = false;
+        bridgeState.paused = false;
+        bridgeState.finished = true;
+        bridgeState.activeJobId.clear();
+        outResponse = json({
+            {"status", "ok"},
+            {"command", "STOP_COLLECT"},
+            {"jobId", effectiveJobId},
+            {"filesScanned", bridgeState.filesScanned},
+            {"bytesScanned", bridgeState.bytesScanned},
+            {"totalRecords", bridgeState.totalRecords},
+            {"finished", true}
+        }).dump();
         return true;
     }
 
@@ -405,7 +454,8 @@ bool exchangeScanData(const string& command,
             {"jobId", bridgeState.activeJobId},
             {"progress", bridgeState.progressPercent},
             {"filesScanned", bridgeState.filesScanned},
-            {"bytesScanned", bridgeState.bytesScanned}
+            {"bytesScanned", bridgeState.bytesScanned},
+            {"finished", bridgeState.finished}
         }).dump();
         return true;
     }
@@ -428,7 +478,7 @@ bool exchangeScanData(const string& command,
             const bool sent = (monitorScanner() == 1) && sendToScanner(requestText);
             bool gotMatch = false;
             json errMsg;
-            if (!pollScannerResponses(sent ? 500 : 100, "records", gotMatch, errMsg)) {
+            if (!pollScannerResponses(sent ? 15000 : 100, "records", gotMatch, errMsg)) {
                 outResponse = errMsg.dump();
                 return false;
             }
@@ -438,6 +488,11 @@ bool exchangeScanData(const string& command,
             {"status", "ok"},
             {"command", "RESULTS"},
             {"jobId", effectiveJobId},
+            {"filesScanned", bridgeState.filesScanned},
+            {"bytesScanned", bridgeState.bytesScanned},
+            {"totalRecords", bridgeState.totalRecords},
+            {"offset", bridgeState.offset},
+            {"hasMore", bridgeState.hasMore},
             {"records", bridgeState.results}
         }).dump();
         return true;

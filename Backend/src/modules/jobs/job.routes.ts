@@ -16,9 +16,11 @@ export function createJobRouter(
   // User routes
   router.post('/jobs', middleware.requireUserAuth, controller.createJob);
   router.get('/jobs', middleware.requireUserAuth, controller.listJobs);
+  router.delete('/jobs/:jobId', middleware.requireUserAuth, controller.cancelJob);
 
-  // Agent route
+  // Agent routes
   router.get('/agents/jobs/next', middleware.requireAgentAuth, controller.claimNextJob);
+  router.get('/agents/jobs/:jobId/status', middleware.requireAgentAuth, controller.getAgentJobStatus);
 
   return router;
 }

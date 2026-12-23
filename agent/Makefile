@@ -6,7 +6,7 @@ BUILD := build
 
 ifeq ($(OS),Windows_NT)
     EXE := .exe
-    LDLIBS += -lcrypt32
+    LDLIBS += -lcrypt32 -lshell32
 endif
 
 ifeq ($(API),mock)
@@ -48,6 +48,7 @@ MODULES := common/utility.cpp \
            jobs/job_manager.cpp \
            jobs/job_queue.cpp \
            jobs/job_scheduler.cpp \
+           jobs/trash_manager.cpp \
            scanner/scan_manager.cpp \
            scanner/scanner_process.cpp \
            scanner/scanner_bridge.cpp \

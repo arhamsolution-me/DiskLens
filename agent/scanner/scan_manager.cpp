@@ -53,6 +53,59 @@ json defaultSkipPaths() {
     return skips;
 }
 
+size_t streamAllResultsToBackend(const string& jobId,
+                                 uint64_t& filesScanned,
+                                 uint64_t& bytesScanned) {
+    constexpr size_t kPageSize = 500;
+    size_t offset = 0;
+    size_t totalUploaded = 0;
+
+    for (;;) {
+        json req = {
+            {"jobId", jobId},
+            {"offset", offset},
+            {"limit", kPageSize}
+        };
+        string resultsResp;
+        if (!exchangeScanData("RESULTS", req.dump(), resultsResp)) {
+            break;
+        }
+        bool hasMore = false;
+        vector<string> batch;
+        try {
+            json parsed = json::parse(resultsResp);
+            if (parsed.value("status", "") != "ok") {
+                break;
+            }
+            if (parsed.contains("filesScanned") && parsed["filesScanned"].is_number_unsigned()) {
+                filesScanned = parsed["filesScanned"].get<uint64_t>();
+            }
+            if (parsed.contains("bytesScanned") && parsed["bytesScanned"].is_number_unsigned()) {
+                bytesScanned = parsed["bytesScanned"].get<uint64_t>();
+            }
+            if (parsed.contains("records") && parsed["records"].is_array()) {
+                for (const auto& rec : parsed["records"]) {
+                    batch.push_back(rec.dump());
+                }
+            }
+            hasMore = parsed.value("hasMore", false);
+        } catch (...) {
+            break;
+        }
+
+        if (!batch.empty()) {
+            reporting::reportResults(jobId, batch);
+            totalUploaded += batch.size();
+        }
+        if (!hasMore || batch.empty()) {
+            break;
+        }
+        offset += batch.size();
+    }
+
+    return totalUploaded;
+}
+
 }  // namespace
 
 bool initializeScanner(const string& scannerExecutablePath) {
@@ -113,7 +166,10 @@ bool initializeScanner(const string& scannerExecutablePath) {
 
 bool startScan(const string& jobId,
                const string& path,
-               const string& scanMode) {
+               const string& scanMode,
+               bool includeHidden,
+               bool hashDuplicates,
+               bool ignorePackages) {
     if (jobId.empty() || path.empty()) {
         return false;
     }
@@ -154,6 +210,9 @@ bool startScan(const string& jobId,
         {"jobId", jobId},
         {"path", path},
         {"scanMode", mode},
+        {"includeHidden", includeHidden},
+        {"hashDuplicates", hashDuplicates},
+        {"ignorePackages", ignorePackages},
         {"skipPaths", defaultSkipPaths()}
     };
 
@@ -257,6 +316,71 @@ bool stopScan(const string& jobId) {
     return true;
 }
 
+bool stopAndCollectResults(const string& jobId) {
+    if (jobId.empty()) {
+        return false;
+    }
+
+    uint64_t filesScanned = 0;
+    uint64_t bytesScanned = 0;
+    int lastPct = 0;
+    bool shouldStopProcess = false;
+
+    {
+        lock_guard<mutex> lock(scanManagerMutex);
+        if (!scanState.scanActive || scanState.currentJobId != jobId) {
+            return false;
+        }
+        filesScanned = scanState.lastFilesScanned;
+        bytesScanned = scanState.lastBytesScanned;
+        lastPct = scanState.lastProgress;
+        shouldStopProcess = scanState.processLaunched;
+
+        string resp;
+        if (exchangeScanData("STOP_COLLECT", jobId, resp)) {
+            try {
+                json parsed = json::parse(resp);
+                if (parsed.contains("filesScanned") && parsed["filesScanned"].is_number_unsigned()) {
+                    filesScanned = parsed["filesScanned"].get<uint64_t>();
+                }
+                if (parsed.contains("bytesScanned") && parsed["bytesScanned"].is_number_unsigned()) {
+                    bytesScanned = parsed["bytesScanned"].get<uint64_t>();
+                }
+            } catch (...) {
+            }
+        }
+    }
+
+    const size_t uploaded = streamAllResultsToBackend(jobId, filesScanned, bytesScanned);
+
+    {
+        lock_guard<mutex> lock(scanManagerMutex);
+        string stopResp;
+        exchangeScanData("STOP", jobId, stopResp);
+        if (shouldStopProcess) {
+            terminateScanner();
+        }
+        scanState.scanActive = false;
+        scanState.scanPaused = false;
+        scanState.processLaunched = false;
+        scanState.currentJobId.clear();
+        scanState.currentPath.clear();
+        scanState.currentScanMode.clear();
+    }
+
+    ScanProgress progressUpdate;
+    progressUpdate.jobId = jobId;
+    progressUpdate.filesScanned = filesScanned;
+    progressUpdate.bytesScanned = bytesScanned;
+    progressUpdate.percent = clamp(lastPct, 0, 99);
+    reporting::updateScanProgress(progressUpdate);
+    reporting::reportProgress("");
+    reporting::reportCompleted(jobId, "cancelled");
+    cout << "[SCAN] Stopped by user - uploaded " << uploaded
+         << " partial file record(s) for job " << jobId << endl;
+    return true;
+}
+
 int getProgress(const string& jobId) {
     if (jobId.empty()) {
         return -1;
@@ -350,25 +474,7 @@ int getProgress(const string& jobId) {
     }
 
     if (!completedJobId.empty()) {
-        string resultsResp;
-        vector<string> records;
-        if (exchangeScanData("RESULTS", completedJobId, resultsResp)) {
-            try {
-                json parsed = json::parse(resultsResp);
-                if (parsed.contains("filesScanned") && parsed["filesScanned"].is_number_unsigned()) {
-                    filesScanned = parsed["filesScanned"].get<uint64_t>();
-                }
-                if (parsed.contains("bytesScanned") && parsed["bytesScanned"].is_number_unsigned()) {
-                    bytesScanned = parsed["bytesScanned"].get<uint64_t>();
-                }
-                if (parsed.contains("records") && parsed["records"].is_array()) {
-                    for (const auto& rec : parsed["records"]) {
-                        records.push_back(rec.dump());
-                    }
-                }
-            } catch (...) {
-            }
-        }
+        streamAllResultsToBackend(completedJobId, filesScanned, bytesScanned);
         string stopResp;
         exchangeScanData("STOP", completedJobId, stopResp);
         if (shouldStopProcess) {
@@ -381,7 +487,6 @@ int getProgress(const string& jobId) {
         progressUpdate.percent = 100;
         reporting::updateScanProgress(progressUpdate);
         reporting::reportProgress("");
-        reporting::reportResults(completedJobId, records);
         reporting::reportCompleted(completedJobId, "completed");
         return 100;
     }

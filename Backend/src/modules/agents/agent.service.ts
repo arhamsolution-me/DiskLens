@@ -71,6 +71,8 @@ export interface AgentRepository {
 
   revokeAllDeviceCredentials(deviceId: string, revokedAt: string): Promise<void>;
 
+  listDevicesByUser(userId: string): Promise<StoredDevice[]>;
+
   findDeviceById(deviceId: string): Promise<StoredDevice | null>;
 
   updateDeviceHeartbeat(params: {
@@ -223,6 +225,32 @@ export function createSupabaseAgentRepository(supabaseAdmin: SupabaseClient): Ag
       }
     },
 
+    async listDevicesByUser(userId) {
+      const { data, error } = await supabaseAdmin
+        .from("devices")
+        .select(
+          "id, user_id, installation_id, device_name, os_name, agent_version, status, last_seen_at, revoked_at"
+        )
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false });
+
+      if (error) {
+        throw new AgentServiceError(500, "DB_ERROR", "Failed to list devices");
+      }
+
+      return (data ?? []).map((row) => ({
+        id: row.id,
+        userId: row.user_id,
+        installationId: row.installation_id,
+        deviceName: row.device_name,
+        osName: row.os_name,
+        agentVersion: row.agent_version,
+        status: row.status,
+        lastSeenAt: row.last_seen_at,
+        revokedAt: row.revoked_at,
+      }));
+    },
+
     async findDeviceById(deviceId) {
       const { data, error } = await supabaseAdmin
         .from("devices")
@@ -300,6 +328,13 @@ export function createAgentService(repo: AgentRepository) {
   }
 
   return {
+    async listDevices(userId: string): Promise<StoredDevice[]> {
+      if (!userId) {
+        throw new AgentServiceError(401, "UNAUTHORIZED", "User authentication required");
+      }
+      return repo.listDevicesByUser(userId);
+    },
+
     async createPairingCode(userId: string): Promise<CreatePairingCodeResponse> {
       if (!userId) {
         throw new AgentServiceError(401, "UNAUTHORIZED", "User authentication required");

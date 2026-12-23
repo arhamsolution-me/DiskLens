@@ -47,6 +47,23 @@ export function createAgentController(service: AgentService) {
       }
     },
 
+    async listAgents(req: Request, res: Response): Promise<void> {
+      try {
+        const userId = req.auth?.userId;
+        if (!userId) {
+          res.status(401).json({
+            error: { code: "UNAUTHORIZED", message: "User authentication required" },
+          });
+          return;
+        }
+
+        const devices = await service.listDevices(userId);
+        res.status(200).json({ devices });
+      } catch (err) {
+        sendErrorResponse(res, err);
+      }
+    },
+
     async registerAgent(req: Request, res: Response): Promise<void> {
       const parsed = validateRegisterAgentBody(req.body);
       if (!parsed.ok) {

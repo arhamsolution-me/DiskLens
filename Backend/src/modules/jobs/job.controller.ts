@@ -49,6 +49,21 @@ export class JobController {
     }
   };
 
+  cancelJob = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = req.auth?.userId;
+      if (!userId) {
+        res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'User authentication required' } });
+        return;
+      }
+      const jobId = String(req.params.jobId || '');
+      const job = await this.jobService.cancelJob(userId, jobId);
+      res.status(200).json({ job });
+    } catch (err) {
+      this.handleError(err, res, next);
+    }
+  };
+
   claimNextJob = async (
     req: AuthenticatedAgentRequest,
     res: Response,
@@ -68,6 +83,25 @@ export class JobController {
       }
 
       res.status(200).json(payload);
+    } catch (err) {
+      this.handleError(err, res, next);
+    }
+  };
+
+  getAgentJobStatus = async (
+    req: AuthenticatedAgentRequest,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const deviceId = req.agent?.deviceId;
+      if (!deviceId) {
+        res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Agent authentication required' } });
+        return;
+      }
+      const jobId = String(req.params.jobId || '');
+      const status = await this.jobService.getAgentJobStatus(deviceId, jobId);
+      res.status(200).json(status);
     } catch (err) {
       this.handleError(err, res, next);
     }

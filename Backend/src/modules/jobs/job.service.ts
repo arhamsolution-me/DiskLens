@@ -47,6 +47,7 @@ export interface SupabaseQueryBuilder {
     options: { ascending: boolean },
   ): SupabaseQueryBuilder;
   range(from: number, to: number): PromiseLike<SupabaseQueryResult>;
+  update(values: Record<string, unknown>): SupabaseQueryBuilder;
 }
 
 export interface SupabaseLikeClient {
@@ -117,6 +118,7 @@ export class JobService {
         scan_mode: input.scanMode,
         target_path: input.targetPath,
         full_scan_approved: input.fullScanApproved,
+        options: input.options,
         status: 'queued',
       })
       .select('*')
@@ -171,6 +173,58 @@ export class JobService {
     };
   }
 
+  async cancelJob(userId: string, jobId: string): Promise<ScanJobRecord> {
+    if (!z.string().uuid().safeParse(jobId).success) {
+      throw new JobServiceError(400, 'VALIDATION_ERROR', 'jobId must be a valid UUID');
+    }
+
+    const existing = await this.db
+      .from('scan_jobs')
+      .select('*')
+      .eq('id', jobId)
+      .maybeSingle();
+
+    if (existing.error) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Failed to load scan job');
+    }
+    if (!existing.data) {
+      throw new JobServiceError(404, 'JOB_NOT_FOUND', 'Scan job not found');
+    }
+
+    const parsedExisting = scanJobRecordSchema.safeParse(existing.data);
+    if (!parsedExisting.success) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Scan job record is invalid');
+    }
+    if (parsedExisting.data.user_id !== userId) {
+      throw new JobServiceError(403, 'FORBIDDEN', 'You do not own this scan job');
+    }
+    if (parsedExisting.data.status === 'completed' || parsedExisting.data.status === 'cancelled') {
+      return parsedExisting.data;
+    }
+
+    const updated = await this.db
+      .from('scan_jobs')
+      .update({
+        status: 'cancelled',
+        lease_until: null,
+        completed_at: new Date().toISOString(),
+      })
+      .eq('id', jobId)
+      .eq('user_id', userId)
+      .select('*')
+      .single();
+
+    if (updated.error || !updated.data) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Failed to cancel scan job');
+    }
+
+    const parsedUpdated = scanJobRecordSchema.safeParse(updated.data);
+    if (!parsedUpdated.success) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Updated scan job record is invalid');
+    }
+    return parsedUpdated.data;
+  }
+
   async claimNextJob(deviceId: string, leaseSeconds = 300): Promise<AgentJobPayload | null> {
     const { data, error } = await this.db.rpc('claim_next_scan_job', {
       p_device_id: deviceId,
@@ -192,5 +246,29 @@ export class JobService {
     }
 
     return toAgentJobPayload(job.data);
+  }
+
+  async getAgentJobStatus(deviceId: string, jobId: string): Promise<{ jobId: string; status: string }> {
+    if (!z.string().uuid().safeParse(jobId).success) {
+      throw new JobServiceError(400, 'VALIDATION_ERROR', 'jobId must be a valid UUID');
+    }
+
+    const res = await this.db
+      .from('scan_jobs')
+      .select('id, device_id, status')
+      .eq('id', jobId)
+      .maybeSingle();
+
+    if (res.error) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Failed to fetch scan job status');
+    }
+    if (!res.data) {
+      throw new JobServiceError(404, 'JOB_NOT_FOUND', 'Scan job not found');
+    }
+    const row = res.data as { id: string; device_id: string; status: string };
+    if (row.device_id !== deviceId) {
+      throw new JobServiceError(403, 'FORBIDDEN', 'Agent does not own this scan job');
+    }
+    return { jobId: row.id, status: row.status };
   }
 }

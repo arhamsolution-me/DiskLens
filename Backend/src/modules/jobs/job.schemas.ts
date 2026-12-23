@@ -8,15 +8,30 @@ export const SUPPORTED_SCAN_MODES = [
 ] as const;
 export type ScanMode = (typeof SUPPORTED_SCAN_MODES)[number];
 
+export const scanOptionsSchema = z
+  .object({
+    includeHidden: z.boolean().optional().default(true),
+    hashDuplicates: z.boolean().optional().default(true),
+    ignorePackages: z.boolean().optional().default(true),
+  })
+  .optional()
+  .default({ includeHidden: true, hashDuplicates: true, ignorePackages: true });
+
+export type ScanOptions = z.infer<typeof scanOptionsSchema>;
+
 export const createJobSchema = z
   .object({
     deviceId: z.string().uuid('deviceId must be a valid UUID'),
     scanMode: z.enum(SUPPORTED_SCAN_MODES),
     targetPath: z.string().trim().max(1024, 'targetPath is too long').default(''),
     fullScanApproved: z.boolean().optional().default(false),
+    options: scanOptionsSchema,
   })
   .refine(
-    (data) => data.scanMode === 'quick_scan' || data.targetPath.length > 0,
+    (data) =>
+      data.scanMode === 'quick_scan' ||
+      data.scanMode === 'full_scan' ||
+      data.targetPath.length > 0,
     {
       message: 'targetPath is required for this scan mode',
       path: ['targetPath'],
@@ -43,6 +58,11 @@ export interface AgentJobPayload {
   path: string;
   scanMode: ScanMode;
   userPermission: boolean;
+  options: {
+    includeHidden: boolean;
+    hashDuplicates: boolean;
+    ignorePackages: boolean;
+  };
 }
 
 export const scanJobRecordSchema = z.object({
@@ -52,6 +72,14 @@ export const scanJobRecordSchema = z.object({
   scan_mode: z.enum(SUPPORTED_SCAN_MODES),
   target_path: z.string(),
   full_scan_approved: z.boolean(),
+  options: z
+    .object({
+      includeHidden: z.boolean().default(true),
+      hashDuplicates: z.boolean().default(true),
+      ignorePackages: z.boolean().default(true),
+    })
+    .optional()
+    .default({ includeHidden: true, hashDuplicates: true, ignorePackages: true }),
   status: z.enum([
     'queued',
     'claimed',
@@ -78,5 +106,10 @@ export function toAgentJobPayload(job: ScanJobRecord): AgentJobPayload {
     path: job.target_path,
     scanMode: job.scan_mode,
     userPermission: job.full_scan_approved,
+    options: job.options ?? {
+      includeHidden: true,
+      hashDuplicates: true,
+      ignorePackages: true,
+    },
   };
 }
