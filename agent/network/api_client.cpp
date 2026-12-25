@@ -65,9 +65,22 @@ HttpResponse request(const string& method, const string& endpoint,
     }
 
     unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl || !security::applyTlsSettings(curl.get(), caBundle)) {
-        response.error = "could not create a secure HTTP handle";
+    if (!curl) {
+        response.error = "could not create an HTTP handle";
         return response;
+    }
+    // TLS sirf https ke liye; loopback http (local dev) par plain curl chalega.
+    if (baseUrl.rfind("https://", 0) == 0) {
+        if (!security::applyTlsSettings(curl.get(), caBundle)) {
+            response.error = "could not create a secure HTTP handle";
+            return response;
+        }
+    } else {
+#if LIBCURL_VERSION_NUM >= 0x075500
+        curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS_STR, "http");
+#else
+        curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS, CURLPROTO_HTTP);
+#endif
     }
 
     curl_slist* list = curl_slist_append(nullptr, "Accept: application/json");
@@ -122,8 +135,26 @@ bool initializeClient(const string& baseUrl, const string& caBundlePath) {
 
     string url = baseUrl;
     while (!url.empty() && url.back() == '/') url.pop_back();
-    if (url.rfind("https://", 0) != 0 || url.size() <= 8 || hasLineBreak(url)) {
-        logger::logSecurityEvent("backend URL rejected: only https:// is allowed");
+    if (hasLineBreak(url)) {
+        logger::logSecurityEvent("backend URL rejected: contains a line break");
+        return false;
+    }
+    const bool https = url.rfind("https://", 0) == 0 && url.size() > 8;
+    bool httpLoopback = false;
+    if (!https && url.rfind("http://", 0) == 0) {
+        const string rest = url.substr(7);
+        size_t hostEnd = rest.find('/');
+        const size_t colon = rest.find(':');
+        if (colon != string::npos &&
+            (hostEnd == string::npos || colon < hostEnd)) {
+            hostEnd = colon;
+        }
+        httpLoopback = utility::isLoopbackHost(rest.substr(0, hostEnd));
+    }
+    if (!https && !httpLoopback) {
+        logger::logSecurityEvent(
+            "backend URL rejected: only https:// is allowed "
+            "(http:// only for localhost)");
         return false;
     }
 

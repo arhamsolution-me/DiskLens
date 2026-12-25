@@ -4,7 +4,6 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler.ts';
 import { attachCorrelationId } from './middleware/security-logger.ts';
 import { requireUser } from './middleware/user-auth.middleware.ts';
 import { createAgentRouter } from './modules/agents/agent.routes.ts';
-import { createPairingRouter } from './modules/agents/pairing.routes.ts';
 import { createAgentAuthMiddleware } from './modules/agents/agent-auth.middleware.ts';
 import {
   createAgentService,
@@ -33,7 +32,7 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '5mb' }));
 
 app.get('/health', (_request, response) => {
   response.status(200).json({ status: 'ok' });
@@ -56,10 +55,7 @@ app.use(
     userAuthMiddleware: requireUser,
   }),
 );
-app.use('/api', createPairingRouter(requireUser));
-app.use(
-  '/api',
-  createJobRouter(new JobController(jobService), {
+app.use('/api', createJobRouter(new JobController(jobService), {
     requireUserAuth: requireUser,
     requireAgentAuth,
   }),

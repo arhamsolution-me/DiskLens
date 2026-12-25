@@ -64,6 +64,21 @@ export class JobController {
     }
   };
 
+  deleteJob = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = req.auth?.userId;
+      if (!userId) {
+        res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'User authentication required' } });
+        return;
+      }
+      const jobId = String(req.params.jobId || '');
+      const result = await this.jobService.deleteJob(userId, jobId);
+      res.status(200).json(result);
+    } catch (err) {
+      this.handleError(err, res, next);
+    }
+  };
+
   claimNextJob = async (
     req: AuthenticatedAgentRequest,
     res: Response,

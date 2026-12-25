@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { formatRelativeTime } from '../lib/diskStats';
 import {
   CheckIcon,
+  CopyIcon,
   DownloadIcon,
   HistoryIcon,
   PackageIcon,
@@ -24,6 +25,7 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
   const [pairStep, setPairStep] = useState(1);
   const [installOs, setInstallOs] = useState('win');
   const [copiedCmd, setCopiedCmd] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
   const [pairingCodeObj, setPairingCodeObj] = useState(null);
   const [deviceCountAtCode, setDeviceCountAtCode] = useState(null);
   const [pairingSecsLeft, setPairingSecsLeft] = useState(0);
@@ -69,7 +71,7 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'disklens-agent.exe';
+      a.download = 'disklens-agent.zip';
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -115,6 +117,21 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
     }
     setCopiedCmd(key);
     setTimeout(() => setCopiedCmd(''), 1500);
+  }
+
+  async function handleCopyPairingCode() {
+    if (!pairingCodeObj?.code) return;
+    if (!navigator.clipboard) {
+      setPairingErr('Could not copy the code. Please copy it manually.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(pairingCodeObj.code);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 1500);
+    } catch {
+      setPairingErr('Could not copy the code. Please copy it manually.');
+    }
   }
 
   const pairingDigits = (pairingCodeObj?.code || '').split('');
@@ -236,7 +253,7 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
                         DiskLens Agent for Windows
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--dl-text-secondary)', marginTop: 2 }}>
-                        disklens-agent.exe · 15.5 MB
+                        disklens-agent.zip · 6.2 MB
                       </div>
                     </div>
                   </div>
@@ -283,10 +300,20 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
 
               {pairingCodeObj?.code ? (
                 <>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} role="img" aria-label="One-time pairing code">
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} role="img" aria-label="One-time pairing code">
                     {pairingDigits.map((d, i) => (
                       <span key={`${d}-${i}`} className="dl-code-digit">{d}</span>
                     ))}
+                    <button
+                      type="button"
+                      className="dl-b2"
+                      aria-label={copiedCode ? 'Code copied' : 'Copy pairing code'}
+                      title={copiedCode ? 'Copied' : 'Copy code'}
+                      style={{ minHeight: 42, padding: '0 12px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                      onClick={handleCopyPairingCode}
+                    >
+                      {copiedCode ? <CheckIcon size={16} stroke="currentColor" /> : <CopyIcon size={16} />}
+                    </button>
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, color: '#F97316' }}>

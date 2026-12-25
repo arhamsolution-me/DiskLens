@@ -12,6 +12,12 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -531,6 +537,23 @@ json buildResultsJson(std::size_t offset = 0, std::size_t limit = 0) {
 namespace disklens::scanner {
 
 int runScannerEngineWorker() {
+    // Double-clicking the scanner directly shows a blank window because it is a
+    // pipe-driven helper spawned by the agent. Detect an interactive console
+    // and explain instead of waiting forever on stdin.
+#if defined(_WIN32)
+    if (_isatty(_fileno(stdin))) {
+        std::cout << "disklens-scanner is a helper process started automatically "
+                     "by disklens-agent.exe.\nRun disklens-agent.exe instead.\n";
+        return 0;
+    }
+#else
+    if (isatty(STDIN_FILENO)) {
+        std::cout << "disklens-scanner is a helper process started automatically "
+                     "by disklens-agent. Run disklens-agent instead.\n";
+        return 0;
+    }
+#endif
+
     std::string line;
     while (std::getline(std::cin, line)) {
         if (!line.empty() && line.back() == '\r') {
