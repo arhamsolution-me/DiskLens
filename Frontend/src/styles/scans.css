@@ -1,0 +1,361 @@
+/* DiskLens Scans Module (/scans) — uses theme.css tokens for Dark & Light modes */
+
+.dl-scans-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.dl-scans-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.dl-scans-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--text, #f8fafc);
+}
+
+.dl-scans-subtitle {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--muted, #94a3b8);
+}
+
+.dl-scans-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.dl-scans-select {
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #334155);
+  background: var(--surface, #1e293b);
+  color: var(--text, #f8fafc);
+  font-size: 14px;
+}
+
+.dl-scans-badge-warn {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #334155);
+  background: var(--surface, #1e293b);
+  color: var(--muted, #94a3b8);
+  font-size: 12px;
+}
+
+.dl-scans-badge-warn code {
+  color: #f97316;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.dl-scans-cancel-btn {
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  border: 1px solid rgba(185, 28, 28, 0.6);
+  background: transparent;
+  color: var(--text, #f8fafc);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dl-scans-cancel-btn:hover {
+  background: rgba(185, 28, 28, 0.18);
+}
+
+.dl-scans-alert {
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(185, 28, 28, 0.6);
+  background: rgba(185, 28, 28, 0.15);
+  color: var(--text, #f8fafc);
+  font-size: 14px;
+}
+
+/* Liquid Scan Button */
+.dl-liquid-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  min-width: 184px;
+  padding: 0 24px;
+  border-radius: 9999px;
+  border: 1px solid rgba(249, 115, 22, 0.6);
+  background: var(--surface, #1e293b);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.dl-liquid-btn:disabled {
+  opacity: 0.75;
+  cursor: not-allowed;
+}
+
+.dl-liquid-btn svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.dl-liquid-btn-label {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+/* Config Panel */
+.dl-scan-panel {
+  border-radius: 12px;
+  border: 1px solid var(--border, #334155);
+  background: var(--surface, #1e293b);
+  padding: 16px;
+}
+
+.dl-scan-panel-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.dl-scan-radiogroup {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #334155);
+  background: var(--bg, #0f172a);
+}
+
+.dl-scan-radio {
+  padding: 8px 16px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--muted, #94a3b8);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dl-scan-radio.is-active {
+  background: linear-gradient(90deg, #ea580c, #f97316);
+  color: #ffffff;
+}
+
+.dl-scan-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  font-size: 14px;
+  color: var(--text, #f8fafc);
+}
+
+.dl-scan-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.dl-scan-checkbox-label input {
+  width: 16px;
+  height: 16px;
+  accent-color: #f97316;
+}
+
+.dl-scan-root-card {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #334155);
+  background: var(--bg, #0f172a);
+  font-size: 14px;
+  color: var(--text, #f8fafc);
+}
+
+.dl-scan-ready-pill {
+  padding: 2px 10px;
+  border-radius: 9999px;
+  background: rgba(249, 115, 22, 0.15);
+  color: #f97316;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dl-scan-custom-box {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dl-scan-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #334155);
+  background: var(--bg, #0f172a);
+  color: var(--text, #f8fafc);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+}
+
+.dl-scan-input.is-invalid {
+  border-color: #b91c1c;
+}
+
+.dl-scan-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #ef4444;
+}
+
+.dl-scan-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dl-scan-chip {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #334155);
+  background: var(--bg, #0f172a);
+  color: var(--muted, #94a3b8);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dl-scan-chip:hover {
+  border-color: #f97316;
+  color: var(--text, #f8fafc);
+}
+
+/* Summary Strip & Folder Tree Table */
+.dl-scan-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.dl-scan-metric-card {
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border, #334155);
+  background: var(--surface, #1e293b);
+}
+
+.dl-scan-metric-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted, #94a3b8);
+}
+
+.dl-scan-metric-value {
+  margin-top: 4px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text, #f8fafc);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-scan-table-wrap {
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--border, #334155);
+  background: var(--surface, #1e293b);
+}
+
+.dl-scan-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.dl-scan-table th {
+  padding: 12px 16px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted, #94a3b8);
+}
+
+.dl-scan-table td {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border, #334155);
+  font-size: 13px;
+  color: var(--text, #f8fafc);
+}
+
+.dl-scan-empty {
+  padding: 32px;
+  border-radius: 12px;
+  border: 1px solid var(--border, #334155);
+  background: var(--surface, #1e293b);
+  text-align: center;
+  font-size: 14px;
+  color: var(--muted, #94a3b8);
+}
+
+.dl-scan-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #94a3b8);
+  cursor: pointer;
+}
+
+.dl-scan-toggle-btn:hover {
+  color: #f97316;
+}
+
+.dl-scan-bar-track {
+  width: 96px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--bg, #0f172a);
+  overflow: hidden;
+}
+
+.dl-scan-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: #f97316;
+}

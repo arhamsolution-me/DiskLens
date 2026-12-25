@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { FolderTreeNode, FolderTreeSummary, formatBytes } from '../../lib/folder-tree';
+import { formatBytes } from '../../lib/folder-tree';
+import type { FolderTreeNode, FolderTreeSummary } from '../../lib/folder-tree';
 
 export interface FolderTreeTableProps {
   summary: FolderTreeSummary;
@@ -34,64 +35,49 @@ export const FolderTreeTable: React.FC<FolderTreeTableProps> = ({ summary, searc
       const isOpen = Boolean(expanded[node.id]) || Boolean(normalizedQuery);
 
       rows.push(
-        <tr
-          key={node.id}
-          className="border-t border-[#334155]/70 transition-colors hover:bg-[#0F172A]/40 light-orange:border-[#E2E8F0] light-orange:hover:bg-[#F8FAFC]"
-        >
-          <td className="px-4 py-3 font-mono text-xs text-[#F8FAFC] light-orange:text-[#0F172A]">
-            <div
-              className="flex items-center gap-2"
-              style={{ paddingLeft: `${node.depth * 18}px` }}
-            >
-              {node.depth > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-4 w-px bg-[#334155] light-orange:bg-[#E2E8F0]"
-                />
-              )}
+        <tr key={node.id}>
+          <td style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: `${node.depth * 18}px` }}>
               {hasChildren ? (
                 <button
                   type="button"
                   onClick={() => toggleNode(node.id)}
                   aria-expanded={isOpen}
                   aria-label={`Toggle ${node.fullPath}`}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded text-[#94A3B8] hover:text-[#F97316] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316]"
+                  className="dl-scan-toggle-btn"
                 >
                   <svg
                     aria-hidden="true"
                     viewBox="0 0 16 16"
-                    className={`h-3.5 w-3.5 transition-transform duration-150 motion-reduce:transition-none ${
-                      isOpen ? 'rotate-90' : ''
-                    }`}
+                    width="14"
+                    height="14"
+                    style={{ transform: isOpen ? 'rotate(90deg)' : 'none', transition: 'transform 150ms' }}
                     fill="currentColor"
                   >
                     <path d="M6 3.5L11 8l-5 4.5V3.5z" />
                   </svg>
                 </button>
               ) : (
-                <span className="inline-block w-8 text-center text-[#94A3B8]/50">•</span>
+                <span style={{ display: 'inline-block', width: 28, textAlign: 'center', opacity: 0.5 }}>•</span>
               )}
-              <span className="truncate">{node.fullPath}</span>
+              <span>{node.fullPath}</span>
             </div>
           </td>
-          <td className="px-4 py-3 font-mono text-xs text-[#94A3B8] light-orange:text-[#52525B]">
+          <td style={{ color: 'var(--muted, #94a3b8)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' }}>
             {node.largestItemName} ({formatBytes(node.largestItemBytes)})
           </td>
-          <td className="px-4 py-3 text-right text-xs tabular-nums text-[#F8FAFC] light-orange:text-[#0F172A]">
+          <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
             {node.fileCount.toLocaleString()}
           </td>
-          <td className="px-4 py-3 text-right text-xs font-semibold tabular-nums text-[#F8FAFC] light-orange:text-[#0F172A]">
+          <td style={{ textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
             {formatBytes(node.sizeBytes)}
           </td>
-          <td className="px-4 py-3">
-            <div className="flex items-center gap-2">
-              <div className="h-2 w-24 overflow-hidden rounded-full bg-[#0F172A] light-orange:bg-[#E2E8F0]">
-                <div
-                  className="h-full rounded-full bg-[#F97316]"
-                  style={{ width: `${Math.min(100, node.percentage)}%` }}
-                />
+          <td>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="dl-scan-bar-track">
+                <div className="dl-scan-bar-fill" style={{ width: `${Math.min(100, node.percentage)}%` }} />
               </div>
-              <span className="w-10 text-right text-xs tabular-nums text-[#94A3B8] light-orange:text-[#52525B]">
+              <span style={{ width: 42, textAlign: 'right', fontSize: 12, color: 'var(--muted, #94a3b8)' }}>
                 {node.percentage}%
               </span>
             </div>
@@ -108,52 +94,38 @@ export const FolderTreeTable: React.FC<FolderTreeTableProps> = ({ summary, searc
 
   if (summary.roots.length === 0) {
     return (
-      <div className="rounded-xl border border-[#334155] bg-[#1E293B] p-8 text-center text-sm text-[#94A3B8] light-orange:border-[#E2E8F0] light-orange:bg-white light-orange:text-[#52525B]">
+      <div className="dl-scan-empty">
         No scan results yet. Start a scan above to inspect folder sizes.
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
-      {/* Summary metric strip */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-[#334155] bg-[#1E293B] px-4 py-3 light-orange:border-[#E2E8F0] light-orange:bg-white">
-          <div className="text-xs uppercase tracking-wide text-[#94A3B8] light-orange:text-[#52525B]">
-            Total Scanned
-          </div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-[#F8FAFC] light-orange:text-[#0F172A]">
-            {formatBytes(summary.totalBytes)}
-          </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="dl-scan-metrics">
+        <div className="dl-scan-metric-card">
+          <div className="dl-scan-metric-label">Total Scanned</div>
+          <div className="dl-scan-metric-value">{formatBytes(summary.totalBytes)}</div>
         </div>
-        <div className="rounded-xl border border-[#334155] bg-[#1E293B] px-4 py-3 light-orange:border-[#E2E8F0] light-orange:bg-white">
-          <div className="text-xs uppercase tracking-wide text-[#94A3B8] light-orange:text-[#52525B]">
-            Files Indexed
-          </div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-[#F8FAFC] light-orange:text-[#0F172A]">
-            {summary.totalFiles.toLocaleString()}
-          </div>
+        <div className="dl-scan-metric-card">
+          <div className="dl-scan-metric-label">Files Indexed</div>
+          <div className="dl-scan-metric-value">{summary.totalFiles.toLocaleString()}</div>
         </div>
-        <div className="rounded-xl border border-[#334155] bg-[#1E293B] px-4 py-3 light-orange:border-[#E2E8F0] light-orange:bg-white">
-          <div className="text-xs uppercase tracking-wide text-[#94A3B8] light-orange:text-[#52525B]">
-            Folders
-          </div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-[#F8FAFC] light-orange:text-[#0F172A]">
-            {summary.totalFolders.toLocaleString()}
-          </div>
+        <div className="dl-scan-metric-card">
+          <div className="dl-scan-metric-label">Folders</div>
+          <div className="dl-scan-metric-value">{summary.totalFolders.toLocaleString()}</div>
         </div>
       </div>
 
-      {/* Expandable folder table */}
-      <div className="overflow-x-auto rounded-xl border border-[#334155] bg-[#1E293B] light-orange:border-[#E2E8F0] light-orange:bg-white">
-        <table className="w-full border-collapse text-left">
+      <div className="dl-scan-table-wrap">
+        <table className="dl-scan-table">
           <thead>
-            <tr className="text-xs uppercase tracking-wider text-[#94A3B8] light-orange:text-[#52525B]">
-              <th className="px-4 py-3 font-medium">Folder</th>
-              <th className="px-4 py-3 font-medium">Largest Item</th>
-              <th className="px-4 py-3 text-right font-medium">Files</th>
-              <th className="px-4 py-3 text-right font-medium">Size</th>
-              <th className="px-4 py-3 font-medium">Share</th>
+            <tr>
+              <th>Folder</th>
+              <th>Largest Item</th>
+              <th style={{ textAlign: 'right' }}>Files</th>
+              <th style={{ textAlign: 'right' }}>Size</th>
+              <th>Share</th>
             </tr>
           </thead>
           <tbody>{renderRows(summary.roots)}</tbody>

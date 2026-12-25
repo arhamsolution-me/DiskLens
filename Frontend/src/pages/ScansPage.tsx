@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import '../styles/scans.css';
 import { FolderTreeTable } from '../components/scans/FolderTreeTable';
 import { LiquidScanButton } from '../components/scans/LiquidScanButton';
 import { ScanConfigPanel } from '../components/scans/ScanConfigPanel';
@@ -6,10 +7,12 @@ import { ScanSkeleton } from '../components/scans/ScanSkeleton';
 import {
   buildCreateScanPayload,
   buildFolderTree,
+  validateScanPath,
+} from '../lib/folder-tree';
+import type {
   JobStatus,
   ScanMode,
   ScanResultRow,
-  validateScanPath,
 } from '../lib/folder-tree';
 
 export interface AgentDevice {
@@ -201,26 +204,24 @@ export const ScansPage: React.FC<ScansPageProps> = ({
   const treeSummary = useMemo(() => buildFolderTree(results), [results]);
 
   return (
-    <div className="space-y-6">
+    <div className="dl-scans-page">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="dl-scans-header">
         <div>
-          <h1 className="text-2xl font-semibold text-[#F8FAFC] light-orange:text-[#0F172A]">
-            Scans
-          </h1>
-          <p className="mt-1 text-sm text-[#94A3B8] light-orange:text-[#52525B]">
+          <h1 className="dl-scans-title">Scans</h1>
+          <p className="dl-scans-subtitle">
             Configure scan scope and start a new disk analysis
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="dl-scans-actions">
           {devices.length > 0 ? (
             <select
               aria-label="Target device"
               value={selectedDeviceId}
               disabled={isJobActive || submitting}
               onChange={(e) => setSelectedDeviceId(e.target.value)}
-              className="h-11 rounded-lg border border-[#334155] bg-[#1E293B] px-3 text-sm text-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97316] light-orange:border-[#E2E8F0] light-orange:bg-white light-orange:text-[#0F172A]"
+              className="dl-scans-select"
             >
               {devices.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -229,8 +230,8 @@ export const ScansPage: React.FC<ScansPageProps> = ({
               ))}
             </select>
           ) : (
-            <span className="rounded-lg border border-[#334155] bg-[#1E293B] px-3 py-2 text-xs text-[#94A3B8] light-orange:border-[#E2E8F0] light-orange:bg-white light-orange:text-[#52525B]">
-              No Local Agent paired — pair one on <span className="font-mono text-[#F97316]">/pairing</span>
+            <span className="dl-scans-badge-warn">
+              No Local Agent paired — pair one on <code>/pairing</code>
             </span>
           )}
 
@@ -238,7 +239,7 @@ export const ScansPage: React.FC<ScansPageProps> = ({
             <button
               type="button"
               onClick={handleCancelScan}
-              className="h-11 rounded-full border border-[#B91C1C]/60 px-4 text-sm font-medium text-[#F8FAFC] hover:bg-[#B91C1C]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C1C] light-orange:text-[#B91C1C]"
+              className="dl-scans-cancel-btn"
             >
               Cancel scan
             </button>
@@ -255,10 +256,7 @@ export const ScansPage: React.FC<ScansPageProps> = ({
       </div>
 
       {error && (
-        <div
-          role="alert"
-          className="rounded-xl border border-[#B91C1C]/60 bg-[#B91C1C]/15 px-4 py-3 text-sm text-[#F8FAFC] light-orange:text-[#B91C1C]"
-        >
+        <div role="alert" className="dl-scans-alert">
           {error}
         </div>
       )}
