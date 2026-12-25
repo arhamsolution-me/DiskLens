@@ -136,18 +136,18 @@ pipeline {
                             if (Test-Path "E:\\DiskLens\\DiskLens\\agent\\include") { $testFlags += @("-I", "E:\\DiskLens\\DiskLens\\agent\\include") }
                             $tests = @("test_common", "test_config", "test_state", "test_modules", "test_agent", "test_security_gate")
                             foreach ($t in $tests) {
-                              & g++ @testFlags "tests\\$t.cpp" @objs -o "$build\\$t.exe" -pthread $curlDll $cryptoDll
+                              & g++ @testFlags "tests\\$t.cpp" @objs -o "$build\\$t.exe" -pthread $curlDll $cryptoDll -lcrypt32
                               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                               & ".\\$build\\$t.exe"
                               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                             }
-                            & g++ @testFlags "tests\\test_portability.cpp" @objs -o "$build\\test_portability.exe" -pthread $curlDll $cryptoDll
+                            & g++ @testFlags "tests\\test_portability.cpp" @objs -o "$build\\test_portability.exe" -pthread $curlDll $cryptoDll -lcrypt32
                             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                             $fakeSha = (Get-FileHash "$build\\fake_scanner.exe" -Algorithm SHA256).Hash.ToLower()
                             & ".\\$build\\test_portability.exe" "$build\\test scanner dir\\fake_scanner.exe" $fakeSha
                             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-                            & g++ @testFlags "tests\\test_scanner_engine.cpp" @objs -o "$build\\test_scanner_engine.exe" -pthread $curlDll $cryptoDll
+                            & g++ @testFlags "tests\\test_scanner_engine.cpp" @objs -o "$build\\test_scanner_engine.exe" -pthread $curlDll $cryptoDll -lcrypt32
                             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                             $engineSha = (Get-FileHash "$build\\disklens-scanner.exe" -Algorithm SHA256).Hash.ToLower()
                             & ".\\$build\\test_scanner_engine.exe" "$build\\disklens-scanner.exe" $engineSha
