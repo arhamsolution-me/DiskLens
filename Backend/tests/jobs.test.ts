@@ -235,6 +235,11 @@ describe('Job schemas and service', () => {
       path: '',
       scanMode: 'quick_scan',
       userPermission: false,
+      options: {
+        includeHidden: true,
+        hashDuplicates: true,
+        ignorePackages: true,
+      },
     });
   });
 
@@ -261,6 +266,11 @@ describe('Job schemas and service', () => {
       path: 'C:\\Users\\test',
       scanMode: 'quick_scan',
       userPermission: false,
+      options: {
+        includeHidden: true,
+        hashDuplicates: true,
+        ignorePackages: true,
+      },
     });
   });
 
@@ -293,6 +303,11 @@ describe('Job schemas and service', () => {
       path: 'D:\\',
       scanMode: 'full_scan',
       userPermission: true,
+      options: {
+        includeHidden: true,
+        hashDuplicates: true,
+        ignorePackages: true,
+      },
     });
   });
 });
