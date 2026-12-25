@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -15,6 +16,7 @@ import {
   LogoMark,
   MailIcon,
   ShieldIcon,
+  UserIcon,
 } from '../components/icons';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { useAuth } from '../lib/auth-context';
@@ -22,13 +24,14 @@ import {
   getPostLoginPath,
   mapAuthError,
   validateLoginForm,
-  type LoginFieldErrors,
+  validateSignUpForm,
+  type AuthMode,
 } from '../lib/login';
 import { getSupabaseConfigState } from '../lib/supabase';
 
 interface BannerState {
   message: string;
-  kind: 'error' | 'notice';
+  kind: 'error' | 'notice' | 'success';
   key: string | number;
 }
 
@@ -37,28 +40,57 @@ interface LoginBannerInput {
   kind: BannerState['kind'];
 }
 
+interface FormFieldErrors {
+  fullName?: string;
+  email?: string;
+  password?: string;
+  confirmPassword?: string;
+}
+
 const SAMPLE_USED_PERCENT = 62;
 
 export function LoginPage() {
-  const { status, configured, notice, clearNotice, signIn } = useAuth();
+  const { status, configured, notice, clearNotice, signIn, signUp } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const destination = getPostLoginPath(location.state);
   const configState = getSupabaseConfigState();
 
+  const [mode, setMode] = useState<AuthMode>('signin');
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
+  const [fieldErrors, setFieldErrors] = useState<FormFieldErrors>({});
   const [banner, setBanner] = useState<BannerState | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const bannerCounter = useRef(0);
+  const fullNameInputRef = useRef<HTMLInputElement>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const passwordInputRef = useRef<HTMLInputElement>(null);
+  const confirmPasswordInputRef = useRef<HTMLInputElement>(null);
+  const previousModeRef = useRef<AuthMode | null>(null);
+
+  useEffect(() => {
+    const previousMode = previousModeRef.current;
+    previousModeRef.current = mode;
+    if (previousMode === null || previousMode === mode) return;
+
+    if (mode === 'signup') {
+      fullNameInputRef.current?.focus();
+    } else if (email.trim()) {
+      passwordInputRef.current?.focus();
+    } else {
+      emailInputRef.current?.focus();
+    }
+  }, [email, mode]);
 
   if (status === 'authenticated') {
     return <Navigate to={destination} replace />;
   }
+
+  const isSignUp = mode === 'signup';
 
   const showBanner = (message: string, kind: LoginBannerInput['kind']) => {
     bannerCounter.current += 1;
@@ -70,15 +102,49 @@ export function LoginPage() {
     if (notice) clearNotice();
   };
 
+  const switchMode = (nextMode: AuthMode) => {
+    if (submitting || nextMode === mode) return;
+    setMode(nextMode);
+    setFieldErrors({});
+    setPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    clearTransientFeedback();
+  };
+
+  const handleFullNameChange = (event: ChangeEvent<HTMLInputElement>) => {
+    setFullName(event.target.value);
+    if (fieldErrors.fullName) {
+      setFieldErrors((current) => ({ ...current, fullName: undefined }));
+    }
+    clearTransientFeedback();
+  };
+
   const handleEmailChange = (event: ChangeEvent<HTMLInputElement>) => {
     setEmail(event.target.value);
-    if (fieldErrors.email) setFieldErrors((current) => ({ ...current, email: undefined }));
+    if (fieldErrors.email) {
+      setFieldErrors((current) => ({ ...current, email: undefined }));
+    }
     clearTransientFeedback();
   };
 
   const handlePasswordChange = (event: ChangeEvent<HTMLInputElement>) => {
     setPassword(event.target.value);
-    if (fieldErrors.password) setFieldErrors((current) => ({ ...current, password: undefined }));
+    if (fieldErrors.password || fieldErrors.confirmPassword) {
+      setFieldErrors((current) => ({
+        ...current,
+        password: undefined,
+        confirmPassword: undefined,
+      }));
+    }
+    clearTransientFeedback();
+  };
+
+  const handleConfirmPasswordChange = (event: ChangeEvent<HTMLInputElement>) => {
+    setConfirmPassword(event.target.value);
+    if (fieldErrors.confirmPassword) {
+      setFieldErrors((current) => ({ ...current, confirmPassword: undefined }));
+    }
     clearTransientFeedback();
   };
 
@@ -86,15 +152,56 @@ export function LoginPage() {
     event.preventDefault();
     if (submitting || !configured) return;
 
-    const validation = validateLoginForm({ email, password });
+    if (!isSignUp) {
+      const validation = validateLoginForm({ email, password });
+      setFieldErrors(validation.errors);
+
+      if (!validation.valid) {
+        showBanner(validation.firstError ?? 'Check your email and password.', 'error');
+        if (validation.errors.email) {
+          emailInputRef.current?.focus();
+        } else {
+          passwordInputRef.current?.focus();
+        }
+        return;
+      }
+
+      setSubmitting(true);
+      setBanner(null);
+      clearNotice();
+
+      try {
+        await signIn(validation.values.email, validation.values.password);
+        navigate(destination, { replace: true });
+      } catch (error) {
+        setSubmitting(false);
+        showBanner(mapAuthError(error, 'signin'), 'error');
+        passwordInputRef.current?.focus();
+      }
+      return;
+    }
+
+    const validation = validateSignUpForm({
+      fullName,
+      email,
+      password,
+      confirmPassword,
+    });
     setFieldErrors(validation.errors);
 
     if (!validation.valid) {
-      showBanner(validation.firstError ?? 'Check your email and password.', 'error');
-      if (validation.errors.email) {
+      showBanner(
+        validation.firstError ?? 'Check the highlighted fields and try again.',
+        'error',
+      );
+      if (validation.errors.fullName) {
+        fullNameInputRef.current?.focus();
+      } else if (validation.errors.email) {
         emailInputRef.current?.focus();
-      } else {
+      } else if (validation.errors.password) {
         passwordInputRef.current?.focus();
+      } else {
+        confirmPasswordInputRef.current?.focus();
       }
       return;
     }
@@ -104,11 +211,35 @@ export function LoginPage() {
     clearNotice();
 
     try {
-      await signIn(validation.values.email, validation.values.password);
-      navigate(destination, { replace: true });
+      const result = await signUp(
+        validation.values.email,
+        validation.values.password,
+        validation.values.fullName || undefined,
+      );
+
+      if (result.status === 'signed-in') {
+        navigate(destination, { replace: true });
+        return;
+      }
+
+      setSubmitting(false);
+      setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+      setFieldErrors({});
+      setMode('signin');
+
+      if (result.status === 'already-registered') {
+        showBanner('An account with this email already exists. Sign in instead.', 'error');
+      } else {
+        showBanner(
+          `Account created. We sent a confirmation link to ${result.email}. Confirm your email, then sign in.`,
+          'success',
+        );
+      }
     } catch (error) {
       setSubmitting(false);
-      showBanner(mapAuthError(error), 'error');
+      showBanner(mapAuthError(error, 'signup'), 'error');
       passwordInputRef.current?.focus();
     }
   };
@@ -129,13 +260,14 @@ export function LoginPage() {
 
       <main className="login__main">
         <section className="login__form-col" aria-labelledby="login-title">
-          <p className="login__eyebrow">Welcome back</p>
+          <p className="login__eyebrow">{isSignUp ? 'Get started' : 'Welcome back'}</p>
           <h1 className="login__title" id="login-title">
-            Sign in to your workspace
+            {isSignUp ? 'Create your DiskLens account' : 'Sign in to your workspace'}
           </h1>
           <p className="login__lead">
-            Pick up where your last scan left off. Use the email and password tied to your
-            DiskLens account.
+            {isSignUp
+              ? 'One account keeps your scans, duplicate reviews, and paired devices together. It takes less than a minute.'
+              : 'Pick up where your last scan left off. Use the email and password tied to your DiskLens account.'}
           </p>
 
           {!configured && (
@@ -167,10 +299,44 @@ export function LoginPage() {
                     <i />
                     <i />
                   </span>
+                ) : activeBanner.kind === 'success' ? (
+                  <CheckIcon size={18} className="login-banner__icon" />
                 ) : (
                   <AlertIcon size={18} className="login-banner__icon" />
                 )}
                 <span>{activeBanner.message}</span>
+              </div>
+            )}
+
+            {isSignUp && (
+              <div className="login-field">
+                <div className="login-field__label-row">
+                  <label htmlFor="login-fullname">Full name</label>
+                  <span className="login-field__hint">Optional</span>
+                </div>
+                <div
+                  className={`login-field__control${fieldErrors.fullName ? ' has-error' : ''}`}
+                >
+                  <UserIcon size={18} className="login-field__icon" />
+                  <input
+                    ref={fullNameInputRef}
+                    id="login-fullname"
+                    name="name"
+                    type="text"
+                    autoComplete="name"
+                    placeholder="Your full name"
+                    value={fullName}
+                    onChange={handleFullNameChange}
+                    disabled={!configured || submitting}
+                    aria-invalid={fieldErrors.fullName ? true : undefined}
+                    aria-describedby={fieldErrors.fullName ? 'login-fullname-error' : undefined}
+                  />
+                </div>
+                {fieldErrors.fullName && (
+                  <p className="login-field__error" id="login-fullname-error">
+                    {fieldErrors.fullName}
+                  </p>
+                )}
               </div>
             )}
 
@@ -217,8 +383,8 @@ export function LoginPage() {
                   id="login-password"
                   name="password"
                   type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  placeholder="Enter your password"
+                  autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                  placeholder={isSignUp ? 'Create a password' : 'Enter your password'}
                   value={password}
                   onChange={handlePasswordChange}
                   disabled={!configured || submitting}
@@ -243,6 +409,37 @@ export function LoginPage() {
               )}
             </div>
 
+            {isSignUp && (
+              <div className="login-field">
+                <label htmlFor="login-confirm-password">Confirm password</label>
+                <div
+                  className={`login-field__control${fieldErrors.confirmPassword ? ' has-error' : ''}`}
+                >
+                  <LockIcon size={18} className="login-field__icon" />
+                  <input
+                    ref={confirmPasswordInputRef}
+                    id="login-confirm-password"
+                    name="confirmPassword"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="Re-enter your password"
+                    value={confirmPassword}
+                    onChange={handleConfirmPasswordChange}
+                    disabled={!configured || submitting}
+                    aria-invalid={fieldErrors.confirmPassword ? true : undefined}
+                    aria-describedby={
+                      fieldErrors.confirmPassword ? 'login-confirm-password-error' : undefined
+                    }
+                  />
+                </div>
+                {fieldErrors.confirmPassword && (
+                  <p className="login-field__error" id="login-confirm-password-error">
+                    {fieldErrors.confirmPassword}
+                  </p>
+                )}
+              </div>
+            )}
+
             <button
               type="submit"
               className="login-form__submit"
@@ -251,16 +448,28 @@ export function LoginPage() {
               {submitting ? (
                 <>
                   <span className="login-form__spinner" aria-hidden="true" />
-                  <span>Signing in...</span>
+                  <span>{isSignUp ? 'Creating account...' : 'Signing in...'}</span>
                 </>
               ) : (
                 <>
-                  <span>Sign in</span>
+                  <span>{isSignUp ? 'Create account' : 'Sign in'}</span>
                   <ArrowRightIcon size={18} />
                 </>
               )}
             </button>
           </form>
+
+          <p className="login__switch">
+            <span>{isSignUp ? 'Already have an account?' : 'New to DiskLens?'}</span>{' '}
+            <button
+              type="button"
+              className="login__switch-button"
+              onClick={() => switchMode(isSignUp ? 'signin' : 'signup')}
+              disabled={submitting}
+            >
+              {isSignUp ? 'Sign in' : 'Create an account'}
+            </button>
+          </p>
 
           <p className="login__trust">
             <ShieldIcon size={16} />

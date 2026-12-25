@@ -14,7 +14,13 @@ import {
   type ApiClientOptions,
 } from '../src/lib/api-client';
 import { ThemeProvider } from '../src/lib/ThemeProvider';
-import { getPostLoginPath, mapAuthError, validateLoginForm } from '../src/lib/login';
+import {
+  getPostLoginPath,
+  mapAuthError,
+  validateLoginForm,
+  validateSignUpForm,
+} from '../src/lib/login';
+import type { SignUpResult } from '../src/lib/auth-context';
 import { isNavItemActive, NAV_ITEMS } from '../src/lib/navigation';
 import {
   applyTheme,
@@ -43,6 +49,9 @@ const authMock = vi.hoisted(() => ({
     configured: true,
     notice: null as string | null,
     signIn: vi.fn<(email: string, password: string) => Promise<void>>(),
+    signUp: vi.fn<
+      (email: string, password: string, fullName?: string) => Promise<SignUpResult>
+    >(),
     signOut: vi.fn<() => Promise<void>>(),
     clearNotice: vi.fn<() => void>(),
   },
@@ -128,6 +137,7 @@ function resetAuthMock() {
   authMock.value.configured = true;
   authMock.value.notice = null;
   authMock.value.signIn = vi.fn(async () => undefined);
+  authMock.value.signUp = vi.fn(async (): Promise<SignUpResult> => ({ status: 'signed-in' }));
   authMock.value.signOut = vi.fn(async () => undefined);
   authMock.value.clearNotice = vi.fn();
 }
@@ -429,6 +439,62 @@ describe('login validation', () => {
     expect(result.firstError).toBeNull();
   });
 
+  it('validates sign-up fields, optional full name, and password confirmation', () => {
+    const empty = validateSignUpForm({
+      fullName: '',
+      email: '',
+      password: '',
+      confirmPassword: '',
+    });
+    expect(empty.valid).toBe(false);
+    expect(empty.errors.email).toBe('Enter your email address.');
+    expect(empty.errors.password).toBe('Create a password.');
+    expect(empty.errors.confirmPassword).toBe('Re-enter your password to confirm it.');
+    expect(empty.errors.fullName).toBeUndefined();
+
+    const mismatch = validateSignUpForm({
+      fullName: '  Huzaifa Mushtaq ',
+      email: '  Huzaifa@Example.com ',
+      password: 'secret1',
+      confirmPassword: 'secret2',
+    });
+    expect(mismatch.valid).toBe(false);
+    expect(mismatch.errors.confirmPassword).toBe('Passwords do not match.');
+    expect(mismatch.values.fullName).toBe('Huzaifa Mushtaq');
+    expect(mismatch.values.email).toBe('huzaifa@example.com');
+
+    const short = validateSignUpForm({
+      fullName: '',
+      email: 'a@b.co',
+      password: '123',
+      confirmPassword: '123',
+    });
+    expect(short.errors.password).toContain('at least 6 characters');
+
+    const tooLong = validateSignUpForm({
+      fullName: 'x'.repeat(81),
+      email: 'a@b.co',
+      password: 'secret1',
+      confirmPassword: 'secret1',
+    });
+    expect(tooLong.errors.fullName).toContain('under 80 characters');
+
+    const ok = validateSignUpForm({
+      fullName: '',
+      email: 'New.User@Example.com',
+      password: 'secret1',
+      confirmPassword: 'secret1',
+    });
+    expect(ok.valid).toBe(true);
+    expect(ok.values).toEqual({
+      fullName: '',
+      email: 'new.user@example.com',
+      password: 'secret1',
+      confirmPassword: 'secret1',
+    });
+    expect(ok.firstError).toBeNull();
+  });
+
   it('maps common Supabase auth errors to actionable copy', () => {
     expect(mapAuthError({ message: 'Invalid login credentials' })).toContain(
       'does not match our records',
@@ -439,6 +505,38 @@ describe('login validation', () => {
     );
     expect(mapAuthError({ name: 'AuthRetryableFetchError', message: 'Failed to fetch' })).toContain(
       'Cannot reach the authentication service',
+    );
+  });
+
+  it('maps sign-up specific Supabase errors with context', () => {
+    expect(
+      mapAuthError({ code: 'user_already_exists', message: 'User already registered' }, 'signup'),
+    ).toContain('already exists');
+    expect(
+      mapAuthError(
+        { code: 'weak_password', message: 'Password should be at least 6 characters.' },
+        'signup',
+      ),
+    ).toContain('stronger password');
+    expect(
+      mapAuthError(
+        { code: 'signup_disabled', message: 'Signups not allowed for this instance' },
+        'signup',
+      ),
+    ).toContain('turned off');
+    expect(
+      mapAuthError(
+        { code: 'over_email_send_rate_limit', message: 'Email rate limit exceeded' },
+        'signup',
+      ),
+    ).toContain('Too many emails');
+    expect(mapAuthError({ status: 429, message: 'rate limit' }, 'signup')).toContain(
+      'Too many attempts',
+    );
+    expect(mapAuthError({ code: 'email_not_confirmed', message: 'Email not confirmed' }, 'signin'))
+      .toContain('Confirm your email');
+    expect(mapAuthError(new Error('Unexpected failure'), 'signup')).toContain(
+      'could not create your account',
     );
   });
 
@@ -532,6 +630,172 @@ describe('LoginPage', () => {
     expect(screen.getByText('Authentication is not configured for this build.')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Sign in' }) as HTMLButtonElement).disabled).toBe(
       true,
+    );
+  });
+
+  it('switches to account creation with the sign-up fields', () => {
+    renderLogin();
+    expect(screen.getByRole('heading', { name: 'Sign in to your workspace' })).toBeTruthy();
+    expect(screen.queryByLabelText('Confirm password')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }));
+
+    expect(screen.getByRole('heading', { name: 'Create your DiskLens account' })).toBeTruthy();
+    expect(screen.getByLabelText('Full name')).toBeTruthy();
+    expect(screen.getByLabelText('Confirm password')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText('Full name'));
+
+    fireEvent.change(screen.getByLabelText('Email address'), {
+      target: { value: 'kept@example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(screen.getByRole('heading', { name: 'Sign in to your workspace' })).toBeTruthy();
+    expect((screen.getByLabelText('Email address') as HTMLInputElement).value).toBe(
+      'kept@example.com',
+    );
+    expect(screen.queryByLabelText('Confirm password')).toBeNull();
+  });
+
+  it('validates sign-up fields before creating an account', () => {
+    renderLogin();
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }));
+
+    fireEvent.change(screen.getByLabelText('Email address'), {
+      target: { value: 'new@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'secret1' },
+    });
+    fireEvent.change(screen.getByLabelText('Confirm password'), {
+      target: { value: 'secret2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Passwords do not match.');
+    expect(alert.querySelector('.login-banner__dots')).not.toBeNull();
+    expect(authMock.value.signUp).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Confirm password').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('creates an account with normalized details and lands on the protected destination', async () => {
+    renderLogin({ pathname: '/login', state: { from: '/scans' } } as never);
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }));
+
+    fireEvent.change(screen.getByLabelText('Full name'), {
+      target: { value: '  Huzaifa Mushtaq ' },
+    });
+    fireEvent.change(screen.getByLabelText('Email address'), {
+      target: { value: '  New.User@Example.com ' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'strong-pass' },
+    });
+    fireEvent.change(screen.getByLabelText('Confirm password'), {
+      target: { value: 'strong-pass' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    await waitFor(() => {
+      expect(authMock.value.signUp).toHaveBeenCalledWith(
+        'new.user@example.com',
+        'strong-pass',
+        'Huzaifa Mushtaq',
+      );
+    });
+    expect(await screen.findByText('Scans reached')).toBeTruthy();
+  });
+
+  it('asks the user to confirm their email when sign-up returns no session', async () => {
+    authMock.value.signUp = vi.fn(
+      async (): Promise<SignUpResult> => ({
+        status: 'confirmation-required',
+        email: 'new@example.com',
+      }),
+    );
+    renderLogin();
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }));
+
+    fireEvent.change(screen.getByLabelText('Email address'), {
+      target: { value: 'new@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'strong-pass' },
+    });
+    fireEvent.change(screen.getByLabelText('Confirm password'), {
+      target: { value: 'strong-pass' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    const status = await screen.findByRole('status');
+    expect(status.textContent).toContain(
+      'Account created. We sent a confirmation link to new@example.com',
+    );
+    expect(status.querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('heading', { name: 'Sign in to your workspace' })).toBeTruthy();
+    expect((screen.getByLabelText('Password') as HTMLInputElement).value).toBe('');
+    expect(screen.queryByLabelText('Confirm password')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'strong-pass' },
+    });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('guides already-registered users back to sign in', async () => {
+    authMock.value.signUp = vi.fn(
+      async (): Promise<SignUpResult> => ({
+        status: 'already-registered',
+        email: 'taken@example.com',
+      }),
+    );
+    renderLogin();
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }));
+
+    fireEvent.change(screen.getByLabelText('Email address'), {
+      target: { value: 'taken@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'strong-pass' },
+    });
+    fireEvent.change(screen.getByLabelText('Confirm password'), {
+      target: { value: 'strong-pass' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('already exists');
+    expect(screen.getByRole('heading', { name: 'Sign in to your workspace' })).toBeTruthy();
+    expect((screen.getByLabelText('Email address') as HTMLInputElement).value).toBe(
+      'taken@example.com',
+    );
+  });
+
+  it('shows mapped sign-up failures and keeps the sign-up form open', async () => {
+    authMock.value.signUp = vi.fn(async () => {
+      throw { code: 'weak_password', message: 'Password should be at least 6 characters.' };
+    });
+    renderLogin();
+    fireEvent.click(screen.getByRole('button', { name: 'Create an account' }));
+
+    fireEvent.change(screen.getByLabelText('Email address'), {
+      target: { value: 'new@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'strong-pass' },
+    });
+    fireEvent.change(screen.getByLabelText('Confirm password'), {
+      target: { value: 'strong-pass' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('stronger password');
+    expect(screen.getByRole('heading', { name: 'Create your DiskLens account' })).toBeTruthy();
+    expect((screen.getByLabelText('Email address') as HTMLInputElement).value).toBe(
+      'new@example.com',
     );
   });
 });

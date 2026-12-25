@@ -3,6 +3,7 @@ import {
   type AuthChangeEvent,
   type Session,
   type SupabaseClient,
+  type User,
 } from '@supabase/supabase-js';
 
 export interface SupabaseConfigState {
@@ -95,6 +96,54 @@ export async function signInWithPassword(email: string, password: string): Promi
   return data.session;
 }
 
+export interface SignUpOutcome {
+  session: Session | null;
+  user: User | null;
+  /** True when Supabase created the account but requires email confirmation first. */
+  needsEmailConfirmation: boolean;
+  /** Supabase hides duplicate accounts behind an identities-free user when confirmation is on. */
+  alreadyRegistered: boolean;
+}
+
+/**
+ * Creates a Supabase Auth account. When the project requires email confirmation
+ * Supabase returns a user without a session until the address is verified.
+ */
+export async function signUpWithPassword(
+  email: string,
+  password: string,
+  fullName?: string,
+): Promise<SignUpOutcome> {
+  const name = fullName?.trim();
+  const emailRedirectTo =
+    typeof window !== 'undefined' && window.location.origin
+      ? `${window.location.origin}/login`
+      : undefined;
+
+  const { data, error } = await getSupabaseClient().auth.signUp({
+    email,
+    password,
+    options: {
+      data: name ? { full_name: name } : undefined,
+      emailRedirectTo,
+    },
+  });
+
+  if (error) throw error;
+
+  const alreadyRegistered =
+    !data.session &&
+    Array.isArray(data.user?.identities) &&
+    data.user.identities.length === 0;
+
+  return {
+    session: data.session ?? null,
+    user: data.user ?? null,
+    needsEmailConfirmation: !data.session && !alreadyRegistered,
+    alreadyRegistered,
+  };
+}
+
 /** Ends the local browser session; the Backend validates JWTs per request. */
 export async function signOut(): Promise<void> {
   if (!isSupabaseConfigured()) return;
@@ -125,6 +174,7 @@ export const supabase = {
     getSession,
     getAccessToken,
     signInWithPassword,
+    signUpWithPassword,
     signOut,
     onAuthStateChange,
   },

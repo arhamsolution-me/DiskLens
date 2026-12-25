@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AuthContext, type AuthContextValue, type AuthStatus } from './auth-context';
+import {
+  AuthContext,
+  type AuthContextValue,
+  type AuthStatus,
+  type SignUpResult,
+} from './auth-context';
 import { UNAUTHORIZED_EVENT } from './auth-events';
 import {
   AUTH_CONFIG_ERROR_MESSAGE,
@@ -8,6 +13,7 @@ import {
   onAuthStateChange,
   signInWithPassword,
   signOut as signOutWithSupabase,
+  signUpWithPassword,
 } from './supabase';
 import type { Session } from '@supabase/supabase-js';
 
@@ -85,6 +91,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [configured],
   );
 
+  const signUp = useCallback(
+    async (email: string, password: string, fullName?: string): Promise<SignUpResult> => {
+      if (!configured) throw new Error(AUTH_CONFIG_ERROR_MESSAGE);
+      const outcome = await signUpWithPassword(email, password, fullName);
+      setNotice(null);
+
+      if (outcome.session) {
+        setAuthState({ status: 'authenticated', session: outcome.session });
+        return { status: 'signed-in' };
+      }
+
+      if (outcome.alreadyRegistered) {
+        return { status: 'already-registered', email };
+      }
+
+      return { status: 'confirmation-required', email };
+    },
+    [configured],
+  );
+
   const signOut = useCallback(async () => {
     try {
       await signOutWithSupabase();
@@ -110,10 +136,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       configured,
       notice,
       signIn,
+      signUp,
       signOut,
       clearNotice,
     }),
-    [authState, clearNotice, configured, notice, signIn, signOut],
+    [authState, clearNotice, configured, notice, signIn, signOut, signUp],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

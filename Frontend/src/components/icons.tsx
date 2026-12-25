@@ -228,6 +228,15 @@ export function MailIcon(props: IconProps) {
   );
 }
 
+export function UserIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M4.75 19.25c.95-3.15 3.6-4.9 7.25-4.9s6.3 1.75 7.25 4.9" />
+    </StrokeIcon>
+  );
+}
+
 export function LockIcon(props: IconProps) {
   return (
     <StrokeIcon {...props}>

@@ -97,6 +97,7 @@ html.light-orange {
   --text-muted: #52525b;
   --text-faint: #71717a;
 
+  --accent-strong: #c2410c;
   --accent-soft: rgba(249, 115, 22, 0.1);
   --accent-soft-strong: rgba(249, 115, 22, 0.14);
   --accent-border: rgba(234, 88, 12, 0.28);
@@ -1331,8 +1332,19 @@ img {
   color: var(--text-secondary);
 }
 
+.login-banner--success {
+  border-color: var(--success-border);
+  background: var(--success-surface);
+  color: var(--success-text);
+}
+
 .login-banner__icon {
+  flex: 0 0 auto;
   color: var(--accent);
+}
+
+.login-banner--success .login-banner__icon {
+  color: var(--success);
 }
 
 .login-banner__dots {
@@ -1535,11 +1547,42 @@ img {
   animation: dl-spin 0.7s linear infinite;
 }
 
+.login__switch {
+  margin: 16px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.login__switch-button {
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent-strong);
+  font: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: text-decoration-color 0.15s ease;
+}
+
+.login__switch-button:hover:not(:disabled) {
+  text-decoration-color: currentColor;
+}
+
+.login__switch-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .login__trust {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: 20px 0 0;
+  margin: 14px 0 0;
   color: var(--text-muted);
   font-size: 12.5px;
   line-height: 1.5;
