@@ -1,36 +1,16 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta
-      name="description"
-      content="DiskLens finds what is using your disk space, surfaces duplicate files, and helps you reclaim space safely."
-    />
-    <meta name="theme-color" content="#0F172A" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>DiskLens — Disk usage and duplicate cleanup</title>
-    <script>
-      // Apply the saved theme before first paint so light mode never flashes dark.
-      (function () {
-        try {
-          var saved = window.localStorage.getItem('disklens.theme');
-          if (saved === 'light' || saved === 'light-orange') {
-            document.documentElement.classList.add('light-orange');
-            document.documentElement.dataset.theme = 'light';
-            document.documentElement.style.colorScheme = 'light';
-          } else {
-            document.documentElement.dataset.theme = 'dark';
-            document.documentElement.style.colorScheme = 'dark';
-          }
-        } catch (error) {
-          document.documentElement.dataset.theme = 'dark';
-        }
-      })();
-    </script>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>DiskLens</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+</head>
+
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
 </html>
