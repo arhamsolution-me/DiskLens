@@ -74,8 +74,27 @@ export function createAgentRouter(options: {
   // User-facing agent listing, protected download & pairing code generation
   router.get("/agents", userAuth, controller.listAgents);
   router.get("/agents/download", userAuth, (_req: Request, res: Response) => {
-    const filePath = path.resolve(process.cwd(), "Backend/assets/disklens-agent.exe");
-    if (!fs.existsSync(filePath)) {
+    const zipCandidates = [
+      path.resolve(import.meta.dirname, "../../assets/disklens-agent.zip"),
+      path.resolve(process.cwd(), "Backend/assets/disklens-agent.zip"),
+      path.resolve(process.cwd(), "assets/disklens-agent.zip"),
+    ];
+    const zipPath = zipCandidates.find((candidate) => fs.existsSync(candidate));
+    if (zipPath) {
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", 'attachment; filename="disklens-agent.zip"');
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      fs.createReadStream(zipPath).pipe(res);
+      return;
+    }
+    const candidates = [
+      // module-relative: works no matter which cwd the server was started from
+      path.resolve(import.meta.dirname, "../../assets/disklens-agent.exe"),
+      path.resolve(process.cwd(), "Backend/assets/disklens-agent.exe"),
+      path.resolve(process.cwd(), "assets/disklens-agent.exe"),
+    ];
+    const filePath = candidates.find((candidate) => fs.existsSync(candidate));
+    if (!filePath) {
       res.status(404).json({ error: { code: "NOT_FOUND", message: "Agent binary not found" } });
       return;
     }

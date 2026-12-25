@@ -1,5 +1,7 @@
 import { supabase } from './supabase';
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
 async function getAuthHeaders() {
   const { data } = await supabase.auth.getSession();
   const token = data?.session?.access_token;
@@ -11,13 +13,17 @@ async function getAuthHeaders() {
 
 export async function apiRequest(path, options = {}) {
   const headers = await getAuthHeaders();
-  const res = await fetch(path, {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers: {
       ...headers,
       ...(options.headers || {}),
     },
   });
+  if (res.status === 401) {
+    // user session expired/revoked — let the app sign out cleanly
+    window.dispatchEvent(new CustomEvent('dl:unauthorized'));
+  }
   const contentType = res.headers.get('content-type') || '';
   const text = await res.text();
   let json = null;
@@ -77,16 +83,15 @@ export const api = {
     apiRequest(`/api/jobs/${encodeURIComponent(jobId)}`, {
       method: 'DELETE',
     }),
+  deleteJob: (jobId) =>
+    apiRequest(`/api/jobs/${encodeURIComponent(jobId)}/delete`, {
+      method: 'DELETE',
+    }),
   getAgents: () => apiRequest('/api/agents'),
   createPairingCode: () =>
     apiRequest('/api/pairing-codes', {
       method: 'POST',
       body: JSON.stringify({}),
-    }),
-  requestPairingCode: (payload) =>
-    apiRequest('/api/agents/pairing-code', {
-      method: 'POST',
-      body: JSON.stringify(payload),
     }),
   getJobResults: (jobId, params = {}) => {
     const qs = new URLSearchParams();

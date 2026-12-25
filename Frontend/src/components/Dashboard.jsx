@@ -9,6 +9,7 @@ import {
   DuplicatesIcon,
   HistoryIcon,
   SearchIcon,
+  ThemeSwitch,
 } from './Icons';
 import OverviewPage from '../pages/OverviewPage';
 import ScansPage from '../pages/ScansPage';
@@ -16,6 +17,26 @@ import DuplicatesPage from '../pages/DuplicatesPage';
 import HistoryPage from '../pages/HistoryPage';
 import ComparePage from '../pages/ComparePage';
 import LocalAgentPage from '../pages/LocalAgentPage';
+
+function LogoutIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" y1="12" x2="9" y2="12" />
+    </svg>
+  );
+}
 
 const NAV_ITEMS = [
   { id: 'overview', label: 'Dashboard', Icon: DashboardIcon, path: 'dashboard' },
@@ -51,9 +72,44 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
   const [loadingData, setLoadingData] = useState(true);
   const [apiError, setApiError] = useState('');
 
-  // Shared Compare selection so History -> Compare works smoothly
-  const [compareA, setCompareA] = useState('');
-  const [compareB, setCompareB] = useState('');
+  // Shared Compare selection so History -> Compare works smoothly.
+  // compareTouched = user has picked/reset scans themselves; only then the
+  // auto-select fallback (latest two scans) must never run again.
+  function readStoredCompare() {
+    try {
+      return {
+        a: window.localStorage.getItem('dl:compareA') || '',
+        b: window.localStorage.getItem('dl:compareB') || '',
+        touched: window.localStorage.getItem('dl:compareTouched') === '1',
+      };
+    } catch {
+      return { a: '', b: '', touched: false };
+    }
+  }
+  const storedCompare = useMemo(readStoredCompare, []);
+  const [compareA, setCompareA] = useState(storedCompare.a);
+  const [compareB, setCompareB] = useState(storedCompare.b);
+  const [compareTouched, setCompareTouched] = useState(storedCompare.touched);
+
+  useEffect(() => {
+    try {
+      if (compareA) window.localStorage.setItem('dl:compareA', compareA);
+      else window.localStorage.removeItem('dl:compareA');
+      if (compareB) window.localStorage.setItem('dl:compareB', compareB);
+      else window.localStorage.removeItem('dl:compareB');
+      window.localStorage.setItem('dl:compareTouched', compareTouched ? '1' : '0');
+    } catch { /* storage unavailable */ }
+  }, [compareA, compareB, compareTouched]);
+
+  function handleChangeCompareA(value) {
+    setCompareTouched(true);
+    setCompareA(value);
+  }
+
+  function handleChangeCompareB(value) {
+    setCompareTouched(true);
+    setCompareB(value);
+  }
 
   function navigateTo(tabId) {
     const item = NAV_ITEMS.find((n) => n.id === tabId) || NAV_ITEMS[0];
@@ -133,7 +189,7 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
         setBackendDupGroups([]);
       }
 
-      if (completed.length >= 2) {
+      if (completed.length >= 2 && !compareTouched) {
         setCompareA((prev) => prev || completed[1].id);
         setCompareB((prev) => prev || completed[0].id);
       }
@@ -154,6 +210,7 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
   }, [user?.id]);
 
   const completedJobs = useMemo(() => jobs.filter((j) => j.status === 'completed'), [jobs]);
+  const completedJobIds = useMemo(() => new Set(completedJobs.map((j) => j.id)), [completedJobs]);
   const activeDevices = useMemo(() => agents.filter((d) => !d.revokedAt && !d.revoked_at), [agents]);
   const onlineAgents = useMemo(
     () => activeDevices.filter((d) => d.status === 'online' || d.status === 'paired'),
@@ -169,6 +226,7 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
   );
 
   const initials = (user?.email || 'DL').slice(0, 2).toUpperCase();
+  const displayName = user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'User';
 
   return (
     <div className="dl-shell">
@@ -243,40 +301,25 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
           </div>
 
           <div className="dl-top-right">
-            <span className={`dl-pill${onlineAgents.length === 0 && backendStatus !== 'connected' ? ' offline' : ''}`}>
-              <span
-                className="dl-dot"
-                style={{
-                  width: 8,
-                  height: 8,
-                  background:
-                    onlineAgents.length > 0
-                      ? '#F97316'
-                      : backendStatus === 'connected'
-                        ? '#22C55E'
-                        : '#94A3B8',
-                }}
-              />
-              {onlineAgents.length > 0
-                ? 'Agent online'
-                : backendStatus === 'connected'
-                  ? 'API Connected'
-                  : backendStatus === 'checking'
-                    ? 'Connecting...'
-                    : 'API Offline'}
-            </span>
+            <ThemeSwitch dark={dark} onToggle={onToggleTheme} />
 
-            <button type="button" className="dl-theme-btn" onClick={onToggleTheme}>
-              {dark ? 'Light' : 'Dark'}
-            </button>
+            <span className="dl-top-divider" aria-hidden="true" />
 
-            <span className="dl-av" title={user?.email} aria-label={`Signed in as ${user?.email || 'user'}`}>
-              {initials}
-            </span>
+            <div className="dl-user-cluster">
+              <div className="dl-user-info">
+                <span className="dl-user-name">{displayName}</span>
+                <span className="dl-user-mail">{user?.email}</span>
+              </div>
 
-            <button type="button" className="dl-signout-btn" onClick={onSignOut}>
-              Sign Out
-            </button>
+              <span className="dl-av" title={user?.email} aria-label={`Signed in as ${user?.email || 'user'}`}>
+                {initials}
+              </span>
+
+              <button type="button" className="dl-signout-btn" onClick={onSignOut}>
+                <LogoutIcon />
+                <span>Sign Out</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -337,7 +380,9 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
             user={user}
             jobs={jobs}
             onNavigate={navigateTo}
+            onRefresh={loadDashboardData}
             onCompareJob={(jobId) => {
+              setCompareTouched(true);
               setCompareB(jobId);
               navigateTo('compare');
             }}
@@ -347,10 +392,10 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
         {activeTab === 'compare' && (
           <ComparePage
             completedJobs={completedJobs}
-            compareA={compareA}
-            compareB={compareB}
-            onChangeCompareA={setCompareA}
-            onChangeCompareB={setCompareB}
+            compareA={!loadingData || completedJobIds.has(compareA) ? compareA : ''}
+            compareB={!loadingData || completedJobIds.has(compareB) ? compareB : ''}
+            onChangeCompareA={handleChangeCompareA}
+            onChangeCompareB={handleChangeCompareB}
           />
         )}
 

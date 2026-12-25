@@ -55,6 +55,7 @@ std::string currentTimestamp();                   // "2026-12-13 14:05:09"
 bool fileExists(const std::string& path);         // sirf file, folder nahi
 bool ensureDirectory(const std::string& path);    // folder na ho to banata hai
 bool isSafeId(const std::string& id);              // URL mein lagane layaq ID
+bool isLoopbackHost(const std::string& host);      // localhost / 127.0.0.1 / ::1
 std::string getAppHome();                         // DISKLENS_HOME ya OS ka default folder
 std::string resolveAppPath(const std::string& path);
 std::string getOsName();                          // "Windows", "Linux" ya "Unknown"

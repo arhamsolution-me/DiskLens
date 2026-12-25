@@ -55,8 +55,25 @@ bool validateCertificate(const std::string& url, const std::string& caBundlePath
 
 bool validateConnection(const std::string& url, const std::string& caBundlePath) {
     if (url.rfind("https://", 0) != 0) {
-        logger::logSecurityEvent("insecure connection rejected: URL is not https");
-        return false;
+        // Sirf localhost par plain http ki ijazat (local development).
+        const std::string httpPrefix = "http://";
+        if (url.rfind(httpPrefix, 0) != 0) {
+            logger::logSecurityEvent("insecure connection rejected: URL is not https");
+            return false;
+        }
+        const std::string rest = url.substr(httpPrefix.size());
+        size_t hostEnd = rest.find('/');
+        const size_t colon = rest.find(':');
+        if (colon != std::string::npos &&
+            (hostEnd == std::string::npos || colon < hostEnd)) {
+            hostEnd = colon;
+        }
+        if (!utility::isLoopbackHost(rest.substr(0, hostEnd))) {
+            logger::logSecurityEvent(
+                "insecure connection rejected: http is only allowed for localhost");
+            return false;
+        }
+        return true;
     }
     return validateCertificate(url, caBundlePath);
 }

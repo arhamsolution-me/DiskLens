@@ -48,6 +48,7 @@ export interface SupabaseQueryBuilder {
   ): SupabaseQueryBuilder;
   range(from: number, to: number): PromiseLike<SupabaseQueryResult>;
   update(values: Record<string, unknown>): SupabaseQueryBuilder;
+  delete(): SupabaseQueryBuilder;
 }
 
 export interface SupabaseLikeClient {
@@ -223,6 +224,50 @@ export class JobService {
       throw new JobServiceError(500, 'DATABASE_ERROR', 'Updated scan job record is invalid');
     }
     return parsedUpdated.data;
+  }
+
+  async deleteJob(userId: string, jobId: string): Promise<{ jobId: string; deleted: boolean }> {
+    if (!z.string().uuid().safeParse(jobId).success) {
+      throw new JobServiceError(400, 'VALIDATION_ERROR', 'jobId must be a valid UUID');
+    }
+
+    const existing = await this.db
+      .from('scan_jobs')
+      .select('id, user_id, status')
+      .eq('id', jobId)
+      .maybeSingle();
+
+    if (existing.error) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Failed to load scan job');
+    }
+    if (!existing.data) {
+      throw new JobServiceError(404, 'JOB_NOT_FOUND', 'Scan job not found');
+    }
+    const row = existing.data as { id: string; user_id: string; status: string };
+    if (row.user_id !== userId) {
+      throw new JobServiceError(403, 'FORBIDDEN', 'You do not own this scan job');
+    }
+    if (row.status === 'running' || row.status === 'queued') {
+      throw new JobServiceError(
+        409,
+        'JOB_ACTIVE',
+        'Cancel this scan first, then delete it'
+      );
+    }
+
+    // scan_results, job_events and trash_requests cascade via FK
+    const deleted = await this.db
+      .from('scan_jobs')
+      .delete()
+      .eq('id', jobId)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle();
+
+    if (deleted.error) {
+      throw new JobServiceError(500, 'DATABASE_ERROR', 'Failed to delete scan job');
+    }
+    return { jobId, deleted: Boolean(deleted.data) };
   }
 
   async claimNextJob(deviceId: string, leaseSeconds = 300): Promise<AgentJobPayload | null> {

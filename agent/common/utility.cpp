@@ -58,6 +58,11 @@ bool isSafeId(const std::string& id) {
     });
 }
 
+bool isLoopbackHost(const std::string& host) {
+    return host == "localhost" || host == "127.0.0.1" ||
+           host == "::1" || host == "[::1]";
+}
+
 std::string getAppHome() {
     if (const char* configured = std::getenv("DISKLENS_HOME"); configured != nullptr) {
         if (!trim(configured).empty()) return std::filesystem::absolute(configured).lexically_normal().string();

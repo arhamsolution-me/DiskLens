@@ -17,6 +17,7 @@ export function createJobRouter(
   router.post('/jobs', middleware.requireUserAuth, controller.createJob);
   router.get('/jobs', middleware.requireUserAuth, controller.listJobs);
   router.delete('/jobs/:jobId', middleware.requireUserAuth, controller.cancelJob);
+  router.delete('/jobs/:jobId/delete', middleware.requireUserAuth, controller.deleteJob);
 
   // Agent routes
   router.get('/agents/jobs/next', middleware.requireAgentAuth, controller.claimNextJob);

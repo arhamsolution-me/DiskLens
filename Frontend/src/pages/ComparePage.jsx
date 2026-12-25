@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
-import { formatBytes, formatDate, getFileSize, getFolderName } from '../lib/diskStats';
+import { formatBytes, formatDateTime, getFileSize, getFolderName } from '../lib/diskStats';
+import { ResetIcon } from '../components/Icons';
 
 export default function ComparePage({
   completedJobs,
@@ -90,9 +91,10 @@ export default function ComparePage({
               <label className="dl-fld">
                 <span>Baseline (Earlier)</span>
                 <select className="dl-select" value={compareA} onChange={(e) => onChangeCompareA(e.target.value)}>
+                  <option value="" disabled>— Select scan —</option>
                   {completedJobs.map((j) => (
                     <option key={j.id} value={j.id}>
-                      {formatDate(j.created_at)} · {j.target_path || j.scan_mode}
+                      {formatDateTime(j.created_at)} · {j.target_path || j.scan_mode}
                     </option>
                   ))}
                 </select>
@@ -115,13 +117,29 @@ export default function ComparePage({
               <label className="dl-fld">
                 <span>Target (Later)</span>
                 <select className="dl-select" value={compareB} onChange={(e) => onChangeCompareB(e.target.value)}>
+                  <option value="" disabled>— Select scan —</option>
                   {completedJobs.map((j) => (
                     <option key={j.id} value={j.id}>
-                      {formatDate(j.created_at)} · {j.target_path || j.scan_mode}
+                      {formatDateTime(j.created_at)} · {j.target_path || j.scan_mode}
                     </option>
                   ))}
                 </select>
               </label>
+
+              <button
+                type="button"
+                className="dl-b2"
+                aria-label="Reset comparison"
+                style={{ minHeight: 46, padding: '0 14px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderColor: 'transparent' }}
+                title="Reset comparison"
+                disabled={!compareA && !compareB}
+                onClick={() => {
+                  onChangeCompareA('');
+                  onChangeCompareB('');
+                }}
+              >
+                <ResetIcon size={16} />
+              </button>
             </div>
 
             <div className="dl-seg" role="radiogroup" aria-label="Diff filter">
@@ -149,7 +167,11 @@ export default function ComparePage({
           )}
 
           <section className="dl-card" style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
-            {compareLoading ? (
+            {!compareA || !compareB ? (
+              <div className="dl-empty" style={{ border: 0 }}>
+                Select two scans above to compare their disk usage.
+              </div>
+            ) : compareLoading ? (
               <div className="dl-empty" style={{ border: 0 }}>Loading snapshot comparison...</div>
             ) : compareRows.length === 0 ? (
               <div className="dl-empty" style={{ border: 0 }}>No folders match this filter.</div>

@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { env } from "../../config/env.ts";
 import type {
   AuthenticateAgentBody,
   AuthenticateAgentResponse,
@@ -44,8 +45,7 @@ export interface AgentRepository {
   insertPairingCode(params: {
     userId: string;
     codeHash: string;
-    expiresAt: string;
-  }): Promise<void>;
+  }): Promise<string>;
 
   consumePairingCodeAndRegisterDevice(params: {
     codeHash: string;
@@ -103,6 +103,27 @@ export function hashSecret(raw: string): string {
   return crypto.createHash("sha256").update(raw).digest("hex");
 }
 
+// Supabase server clock (from the HTTP Date header) — pairing expiry must be
+// checked against the DATABASE clock, and the app server's clock can drift
+// (observed 5h skew on one dev machine). No migration needed this way.
+async function fetchDatabaseNow(): Promise<Date> {
+  const res = await fetch(
+    `${env.supabaseUrl}/rest/v1/pairing_codes?select=id&limit=1`,
+    {
+      headers: {
+        apikey: env.supabaseApiKey,
+        Authorization: `Bearer ${env.supabaseApiKey}`,
+      },
+    },
+  );
+  const dateHeader = res.headers.get("date");
+  if (dateHeader) {
+    const parsed = new Date(dateHeader);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  throw new Error("Supabase response had no valid Date header");
+}
+
 function generatePairingCodeString(length = 6): string {
   const bytes = crypto.randomBytes(length);
   let code = "";
@@ -118,15 +139,29 @@ function generateRandomToken(byteLength = 32): string {
 
 export function createSupabaseAgentRepository(supabaseAdmin: SupabaseClient): AgentRepository {
   return {
-    async insertPairingCode({ userId, codeHash, expiresAt }) {
-      const { error } = await supabaseAdmin.from("pairing_codes").insert({
-        user_id: userId,
-        code_hash: codeHash,
-        expires_at: expiresAt,
-      });
-      if (error) {
+    async insertPairingCode({ userId, codeHash }) {
+      // Expiry is anchored to the Supabase server clock so app/server clock
+      // skew can never make a fresh code look already expired.
+      let expiresAt: string;
+      try {
+        const dbNow = await fetchDatabaseNow();
+        expiresAt = new Date(dbNow.getTime() + PAIRING_CODE_TTL_MS).toISOString();
+      } catch {
+        expiresAt = new Date(Date.now() + PAIRING_CODE_TTL_MS).toISOString();
+      }
+      const { data, error } = await supabaseAdmin
+        .from("pairing_codes")
+        .insert({
+          user_id: userId,
+          code_hash: codeHash,
+          expires_at: expiresAt,
+        })
+        .select("expires_at")
+        .single();
+      if (error || !data?.expires_at) {
         throw new AgentServiceError(500, "DB_ERROR", "Failed to create pairing code");
       }
+      return data.expires_at as string;
     },
 
     async consumePairingCodeAndRegisterDevice({
@@ -341,12 +376,10 @@ export function createAgentService(repo: AgentRepository) {
       }
 
       const code = generatePairingCodeString(6);
-      const expiresAt = new Date(Date.now() + PAIRING_CODE_TTL_MS).toISOString();
 
-      await repo.insertPairingCode({
+      const expiresAt = await repo.insertPairingCode({
         userId,
         codeHash: hashSecret(code),
-        expiresAt,
       });
 
       return { code, expiresAt };

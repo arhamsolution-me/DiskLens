@@ -28,14 +28,29 @@ bool isValidInterval(std::int64_t seconds) {
 }  // namespace
 
 bool validateConfig(const AgentConfig& config) {
-    const std::string prefix = "https://";
+    const std::string url = utility::trim(config.backendUrl);
+    const std::string httpsPrefix = "https://";
+    const std::string httpPrefix = "http://";
 
-    // Sirf HTTPS, taake data raaste mein khula na jaye
-    if (config.backendUrl.rfind(prefix, 0) != 0 ||
-        config.backendUrl.size() == prefix.size() ||
-        config.backendUrl[prefix.size()] == '/' ||
-        config.backendUrl.find_first_of(" \t\r\n") != std::string::npos) {
-        logger::logError("Config: backendUrl must be a valid https:// address");
+    // Sirf HTTPS, taake data raaste mein khula na jaye. Sirf localhost par
+    // http:// ki ijazat hai (local development ke liye).
+    bool valid = false;
+    if (url.rfind(httpsPrefix, 0) == 0) {
+        valid = url.size() > httpsPrefix.size() && url[httpsPrefix.size()] != '/';
+    } else if (url.rfind(httpPrefix, 0) == 0) {
+        const std::string rest = url.substr(httpPrefix.size());
+        size_t hostEnd = rest.find('/');
+        const size_t colon = rest.find(':');
+        if (colon != std::string::npos &&
+            (hostEnd == std::string::npos || colon < hostEnd)) {
+            hostEnd = colon;
+        }
+        valid = utility::isLoopbackHost(rest.substr(0, hostEnd));
+    }
+    if (!valid || url.find_first_of(" \t\r\n") != std::string::npos) {
+        logger::logError(
+            "Config: backendUrl must be an https:// address "
+            "(http:// is only allowed for localhost)");
         return false;
     }
     if (!isValidInterval(config.heartbeatIntervalSeconds)) {
