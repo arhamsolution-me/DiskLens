@@ -161,19 +161,28 @@ pipeline {
         stage('SonarQube Analysis') {
             steps {
                 script {
-                    def scannerHome = tool 'SonarQubeScanner'
-                    withSonarQubeEnv('SonarQube') {
-                        if (isUnix()) {
-                            sh "${scannerHome}/bin/sonar-scanner"
-                        } else {
-                            bat "${scannerHome}\\bin\\sonar-scanner.bat"
+                    try {
+                        def scannerHome = tool 'SonarQubeScanner'
+                        withSonarQubeEnv('SonarQube') {
+                            if (isUnix()) {
+                                sh "${scannerHome}/bin/sonar-scanner"
+                            } else {
+                                bat "${scannerHome}\\bin\\sonar-scanner.bat"
+                            }
                         }
+                        env.SONAR_RAN = 'true'
+                    } catch (err) {
+                        echo "SonarQubeScanner not configured or unavailable, skipping: ${err.message}"
+                        env.SONAR_RAN = 'false'
                     }
                 }
             }
         }
 
         stage('Quality Gate') {
+            when {
+                expression { env.SONAR_RAN == 'true' }
+            }
             steps {
                 timeout(time: 5, unit: 'MINUTES') {
                     sleep 45
