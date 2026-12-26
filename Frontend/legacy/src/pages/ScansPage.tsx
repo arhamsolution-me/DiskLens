@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import '../styles/scans.css';
+import '../../../src/styles/scans.css';
 import { FolderTreeTable } from '../components/scans/FolderTreeTable';
 import { LiquidScanButton } from '../components/scans/LiquidScanButton';
 import { ScanConfigPanel } from '../components/scans/ScanConfigPanel';

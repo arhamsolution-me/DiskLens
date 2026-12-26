@@ -1,12 +1,15 @@
 CXX := g++
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Wpedantic -pthread
 LDFLAGS := -pthread
-LDLIBS := -lcurl -lcrypto
+LDLIBS := -lcurl -lcrypto -lz
 BUILD := build
 
 ifeq ($(OS),Windows_NT)
     EXE := .exe
-    LDLIBS += -lcrypt32 -lshell32
+    SQLITE := $(BUILD)/libwinsqlite3.a
+    LDLIBS += -lcrypt32 -lshell32 $(SQLITE)
+else
+    LDLIBS += -lsqlite3
 endif
 
 ifeq ($(API),mock)
@@ -38,6 +41,7 @@ MODULES := common/utility.cpp \
            network/heartbeat.cpp \
            reporting/progress_reporter.cpp \
            reporting/error_reporter.cpp \
+           reporting/upload_queue.cpp \
            reporting/result_reporter.cpp \
            security/command_validator.cpp \
            security/credential_store.cpp \
@@ -71,7 +75,11 @@ PORTABILITY_TEST := $(BUILD)/test_portability$(EXE)
 
 all: $(APP) $(SCANNER_ENGINE)
 
-$(APP): $(APP_OBJS)
+$(BUILD)/libwinsqlite3.a: reporting/sqlite.def
+	@mkdir -p $(BUILD)
+	dlltool -d $< -l $@
+
+$(APP): $(APP_OBJS) $(SQLITE)
 	@mkdir -p $(BUILD)
 	$(CXX) $(APP_OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
 
@@ -90,7 +98,7 @@ $(MOCK_OBJ_DIR)/%.o: %.cpp $(SHARED)
 endif
 
 # Unit tests depend on disklens::mock helpers, so test binaries always link MOCK_CORE_OBJS.
-$(BUILD)/test_%$(EXE): tests/test_%.cpp $(MOCK_CORE_OBJS)
+$(BUILD)/test_%$(EXE): tests/test_%.cpp $(MOCK_CORE_OBJS) $(SQLITE)
 	@mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) $< $(MOCK_CORE_OBJS) -o $@ $(LDFLAGS) $(LDLIBS)
 

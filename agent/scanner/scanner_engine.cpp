@@ -312,6 +312,7 @@ void runScanJob(json payload) {
 
     std::mutex collectMtx;
     std::unordered_set<InodeKey, InodeKeyHash> seenInodes;
+    std::unordered_set<std::string> seenPaths;
     std::vector<FileRecord> collected;
     std::unordered_map<std::uintmax_t, std::vector<std::size_t>> sizeBuckets;
     std::uint64_t totalBytes = 0;
@@ -326,9 +327,11 @@ void runScanJob(json payload) {
         FileRecord rec;
         rec.name = filePath.filename().u8string();
         rec.path = filePath.u8string();
+        // A path can be replaced during traversal while its file ID changes.
+        if (!seenPaths.insert(rec.path).second) return;
         rec.extension = toLowerCopy(filePath.extension().u8string());
         rec.size = size;
-        rec.lastModified = mtime;
+        rec.lastModified = std::max<std::int64_t>(0, mtime);
 
         const std::size_t idx = collected.size();
         sizeBuckets[rec.size].push_back(idx);
@@ -386,7 +389,8 @@ void runScanJob(json payload) {
                     if (shouldSkipPath(p, normalizedSkips)) continue;
                     if (!includeHidden && isHiddenName(p)) continue;
                     std::error_code tec;
-                    if (it->is_symlink(tec)) continue;
+                    const DWORD attrs = GetFileAttributesW(p.c_str());
+                    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) || it->is_symlink(tec)) continue;
                     if (it->is_directory(tec)) {
                         if (isPackageDir(p)) continue;
                         queue.push(p);
@@ -428,6 +432,33 @@ void runScanJob(json payload) {
     }
     for (auto& t : workers) {
         t.join();
+    }
+
+    // Publish immutable records in size order as hashes become available.
+    // The backend determines group membership after ingestion.
+    if (payload.value("streamResults", false)) {
+        std::vector<FileRecord> ready;
+        auto flush = [&] {
+            std::lock_guard<std::mutex> lock(gState.mtx);
+            for (auto& file : ready) gState.records.push_back(std::move(file));
+            ready.clear();
+            gState.progress = 50 + int(49 * gState.records.size() / std::max<size_t>(1, collected.size()));
+        };
+        for (const auto& bucket : sizeBuckets) {
+            for (auto idx : bucket.second) {
+                auto& file = collected[idx];
+                if (hashDuplicates && bucket.second.size() > 1 && waitIfPausedOrStopped())
+                    file.hash = computeSha256(fs::u8path(file.path));
+                ready.push_back(std::move(file));
+                if (ready.size() >= 500) flush();
+            }
+        }
+        flush();
+        std::lock_guard<std::mutex> lock(gState.mtx);
+        if (!gState.stopRequested) gState.progress = 100;
+        gState.running = false;
+        gState.finished = true;
+        return;
     }
 
     // Pass 2: Hash comparison only for files sharing the same byte size
@@ -528,7 +559,7 @@ json buildResultsJson(std::size_t offset = 0, std::size_t limit = 0) {
         {"offset", start},
         {"hasMore", end < totalRecords},
         {"records", recordsArr},
-        {"duplicates", (start == 0) ? gState.duplicateGroups : json::array()}
+        {"duplicates", (limit == 0 && start == 0) ? gState.duplicateGroups : json::array()}
     });
 }
 
@@ -634,6 +665,7 @@ int runScannerEngineWorker() {
                 {"command", "PROGRESS"},
                 {"jobId", gState.jobId},
                 {"progress", gState.progress},
+                {"totalRecords", gState.records.size()},
                 {"filesScanned", gState.filesScanned},
                 {"bytesScanned", gState.bytesScanned},
                 {"finished", gState.finished}

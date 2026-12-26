@@ -32,7 +32,7 @@ export function formatDateTime(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '-';
   const date = d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   return `${date}, ${time}`;
 }
 
@@ -121,7 +121,7 @@ export function computeFileTypeBreakdown(files) {
   });
 }
 
-const FOLDER_PALETTE = ['#0F172A', '#EA580C', '#334155', '#FB923C', '#94A3B8', '#F97316'];
+const FOLDER_PALETTE = ['var(--dl-folder-0)', '#EA580C', 'var(--dl-folder-2)', '#FB923C', '#94A3B8', '#F97316'];
 
 export function computeFolderBreakdown(files) {
   const buckets = new Map();

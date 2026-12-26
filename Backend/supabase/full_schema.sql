@@ -1,4 +1,4 @@
--- DiskLens Combined Supabase Schema (001 + 002 + 003)
+-- DiskLens Combined Supabase Schema (001 through 006)
 -- Safe to run in Supabase SQL Editor.
 
 -- 001_profiles_devices_pairing.sql
@@ -378,3 +378,248 @@ CREATE POLICY "job_events_select_own"
         AND j.user_id = auth.uid()
     )
   );
+
+-- 004_trash_requests.sql
+-- 004_trash_requests.sql
+-- Safe duplicate Recycle Bin requests with mandatory local agent approval
+
+CREATE TABLE IF NOT EXISTS public.trash_requests (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  device_id uuid NOT NULL REFERENCES public.devices(id) ON DELETE CASCADE,
+  job_id uuid NOT NULL REFERENCES public.scan_jobs(id) ON DELETE CASCADE,
+  items jsonb NOT NULL CHECK (jsonb_typeof(items) = 'array' AND jsonb_array_length(items) >= 1),
+  status text NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'awaiting_approval', 'completed', 'partial', 'rejected', 'failed')),
+  moved_paths jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(moved_paths) = 'array'),
+  failed_items jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(failed_items) = 'array'),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  claimed_at timestamptz,
+  completed_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS idx_trash_requests_user_created
+  ON public.trash_requests (user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_trash_requests_device_status
+  ON public.trash_requests (device_id, status, created_at ASC);
+
+ALTER TABLE public.trash_requests ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "trash_requests_select_own" ON public.trash_requests;
+CREATE POLICY "trash_requests_select_own"
+  ON public.trash_requests
+  FOR SELECT
+  USING (auth.uid() = user_id);
+
+CREATE OR REPLACE FUNCTION public.claim_next_trash_request(
+  p_device_id uuid
+)
+RETURNS SETOF public.trash_requests
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_id uuid;
+BEGIN
+  IF current_user NOT IN ('service_role', 'postgres', 'supabase_admin') THEN
+    RAISE EXCEPTION 'Only trusted backend service_role may claim trash requests'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF p_device_id IS NULL THEN
+    RAISE EXCEPTION 'Device ID is required'
+      USING ERRCODE = '22023';
+  END IF;
+
+  SELECT id INTO v_id
+  FROM public.trash_requests
+  WHERE device_id = p_device_id
+    AND status = 'pending'
+  ORDER BY created_at ASC
+  FOR UPDATE SKIP LOCKED
+  LIMIT 1;
+
+  IF v_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  UPDATE public.trash_requests
+  SET status = 'awaiting_approval',
+      claimed_at = now()
+  WHERE id = v_id
+  RETURNING *;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.claim_next_trash_request(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_next_trash_request(uuid) TO service_role;
+
+NOTIFY pgrst, 'reload schema';
+
+-- 005_profiles_trigger.sql
+-- 005 (OPTIONAL): create a profile row automatically when a new auth user
+-- signs up. The frontend now upserts the profile row right after signup, so
+-- this trigger is no longer required. Apply it if you prefer the DB-side
+-- guarantee as well.
+-- Note: migrations are applied manually in the Supabase SQL editor.
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer set search_path = public
+as $$
+begin
+  insert into public.profiles (user_id, display_name)
+  values (new.id, coalesce(new.raw_user_meta_data ->> 'full_name', split_part(new.email, '@', 1)))
+  on conflict (user_id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- 006_pairing_expiry_db_clock.sql
+-- 006 (OPTIONAL): pairing-code expiry hardening.
+-- The backend now anchors pairing expiry to the Supabase server clock at
+-- runtime (HTTP Date header), so this migration is no longer required for
+-- the app to work. Apply it if you also want the DB default and the
+-- created_at fallback in the RPC as defense in depth.
+-- Note: migrations are applied manually in the Supabase SQL editor.
+
+alter table public.pairing_codes
+  alter column expires_at set default (now() + interval '5 minutes');
+
+create or replace function public.consume_pairing_code_and_register_device(
+    p_code_hash text,
+    p_installation_id text,
+    p_device_name text,
+    p_os_name text,
+    p_agent_version text
+)
+returns table (
+    device_id uuid,
+    owner_user_id uuid,
+    code_status text
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_code record;
+    v_device_id uuid;
+begin
+    select id, user_id, expires_at, created_at, consumed_at
+    into v_code
+    from public.pairing_codes
+    where code_hash = p_code_hash
+    order by created_at desc
+    limit 1
+    for update;
+
+    if not found then
+        return query select null::uuid, null::uuid, 'invalid'::text;
+        return;
+    end if;
+
+    if v_code.consumed_at is not null then
+        return query select null::uuid, null::uuid, 'consumed'::text;
+        return;
+    end if;
+
+    if v_code.expires_at <= now()
+       or v_code.created_at + interval '5 minutes' <= now() then
+        return query select null::uuid, null::uuid, 'expired'::text;
+        return;
+    end if;
+
+    update public.pairing_codes
+    set consumed_at = now()
+    where id = v_code.id
+      and consumed_at is null;
+
+    if not found then
+        return query select null::uuid, null::uuid, 'consumed'::text;
+        return;
+    end if;
+
+    insert into public.devices (
+        user_id,
+        installation_id,
+        device_name,
+        os_name,
+        agent_version,
+        status,
+        last_seen_at
+    )
+    values (
+        v_code.user_id,
+        p_installation_id,
+        p_device_name,
+        p_os_name,
+        p_agent_version,
+        'registered',
+        now()
+    )
+    on conflict (installation_id) do update
+        set user_id = excluded.user_id,
+            device_name = excluded.device_name,
+            os_name = excluded.os_name,
+            agent_version = excluded.agent_version,
+            status = 'registered',
+            revoked_at = null,
+            last_seen_at = now()
+    returning id into v_device_id;
+
+    return query select v_device_id, v_code.user_id, 'ok'::text;
+end;
+$$;
+
+revoke all on function public.consume_pairing_code_and_register_device(text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.consume_pairing_code_and_register_device(text, text, text, text, text) to service_role;
+
+-- 007_save_scan_batch.sql
+-- Only the backend calls this function after checking agent ownership.
+create or replace function public.save_scan_batch(p_job uuid, p_files jsonb)
+returns integer language plpgsql security invoker set search_path = public, pg_temp as $$
+declare
+  group_count integer;
+begin
+  -- Serialize concurrent retries for the same job.
+  perform 1 from public.scan_jobs where id = p_job and status in ('claimed','running','cancelled') for update;
+  if not found then raise exception 'Job cannot accept results'; end if;
+
+  insert into public.scan_results as r
+    (job_id, path, name, extension, size_bytes, last_modified_epoch, sha256)
+  select p_job, path, name, lower(extension), size, "lastModified", hash
+  from jsonb_to_recordset(p_files) as f(path text, name text, extension text, size bigint, "lastModified" bigint, hash text)
+  on conflict (job_id, path) do update set
+    name = excluded.name, extension = excluded.extension, size_bytes = excluded.size_bytes,
+    last_modified_epoch = excluded.last_modified_epoch, sha256 = excluded.sha256,
+    is_duplicate = false, duplicate_group = null, duplicate_count = 1;
+
+  with keys as (
+    select distinct size, hash from jsonb_to_recordset(p_files) as f(size bigint, hash text)
+    where hash is not null
+  ), groups_found as (
+    select r.size_bytes, r.sha256, count(*)::integer as n
+    from public.scan_results r join keys k on r.size_bytes = k.size and r.sha256 = k.hash
+    where r.job_id = p_job and r.sha256 is not null
+    group by r.size_bytes, r.sha256 having count(*) > 1
+  ), patched as (
+    update public.scan_results r set is_duplicate = true, duplicate_group = g.sha256, duplicate_count = g.n
+    from groups_found g where r.job_id = p_job and r.size_bytes = g.size_bytes and r.sha256 = g.sha256
+      and (not r.is_duplicate or r.duplicate_count <> g.n)
+  )
+  select count(*) into group_count from groups_found;
+  return group_count;
+end;
+$$;
+revoke all on function public.save_scan_batch(uuid,jsonb) from public, anon, authenticated;
+grant execute on function public.save_scan_batch(uuid,jsonb) to service_role;

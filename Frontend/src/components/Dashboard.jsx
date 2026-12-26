@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import UploadProgress from './UploadProgress';
+import { Notice, Skeleton } from './Feedback';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { api } from '../lib/api';
 import { normalizeDuplicateGroups } from '../lib/diskStats';
 import {
@@ -61,7 +63,10 @@ function readTabFromPath() {
 export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backendStatus }) {
   const [activeTab, setActiveTab] = useState(readTabFromPath);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const menuButton = useRef(null);
+  const sidebar = useRef(null);
+  const refreshing = useRef(false);
+  const repeatRefresh = useRef(false);
   const [initialScanMode, setInitialScanMode] = useState('quick_scan');
 
   // Shared real data (scoped to the authenticated user via JWT)
@@ -69,6 +74,7 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
   const [agents, setAgents] = useState([]);
   const [results, setResults] = useState([]);
   const [backendDupGroups, setBackendDupGroups] = useState([]);
+  const [selectedScanId, setSelectedScanId] = useState('');
   const [loadingData, setLoadingData] = useState(true);
   const [apiError, setApiError] = useState('');
 
@@ -135,8 +141,40 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const desktop = window.matchMedia('(min-width: 900px)');
+    const close = () => setSidebarOpen(false);
+    const key = event => {
+      if (event.key === 'Escape') close();
+      if (event.key !== 'Tab') return;
+      const items = sidebar.current.querySelectorAll('button');
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    const frame = requestAnimationFrame(() => sidebar.current?.querySelector('[aria-current]')?.focus());
+    desktop.addEventListener('change', close);
+    document.addEventListener('keydown', key);
+    return () => {
+      cancelAnimationFrame(frame);
+      desktop.removeEventListener('change', close);
+      document.removeEventListener('keydown', key);
+      requestAnimationFrame(() => menuButton.current?.focus());
+    };
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    setSidebarOpen(false);
+    if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [activeTab]);
+
   async function loadDashboardData() {
-    setLoadingData(true);
+    if (refreshing.current) {
+      repeatRefresh.current = true;
+      return;
+    }
+    refreshing.current = true;
     setApiError('');
     try {
       const [jobsRes, agentsRes] = await Promise.allSettled([
@@ -174,13 +212,18 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
       }
 
       const completed = loadedJobs.filter((j) => j.status === 'completed');
-      const targetJob = completed[0];
+      const targetJob =
+        (selectedScanId && completed.find((j) => j.id === selectedScanId)) || completed[0];
+      if (selectedScanId && !completed.some((j) => j.id === selectedScanId)) {
+        setSelectedScanId('');
+      }
       if (targetJob?.id) {
         try {
           const resData = await api.getAllJobResults(targetJob.id);
           setResults(Array.isArray(resData?.results) ? resData.results : []);
           setBackendDupGroups(Array.isArray(resData?.duplicateGroups) ? resData.duplicateGroups : []);
-        } catch {
+        } catch (error) {
+          errors.push(error.message || 'Could not load scan results.');
           setResults([]);
           setBackendDupGroups([]);
         }
@@ -189,25 +232,76 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
         setBackendDupGroups([]);
       }
 
-      if (completed.length >= 2 && !compareTouched) {
-        setCompareA((prev) => prev || completed[1].id);
-        setCompareB((prev) => prev || completed[0].id);
+      const completedIds = new Set(completed.map((j) => j.id));
+      const nextAValid = compareA && completedIds.has(compareA);
+      const nextBValid = compareB && completedIds.has(compareB);
+
+      if (compareA && !nextAValid) setCompareA('');
+      if (compareB && !nextBValid) setCompareB('');
+
+      if (completed.length >= 2 && (!compareTouched || (!nextAValid && !nextBValid))) {
+        setCompareA((prev) => (prev && completedIds.has(prev) ? prev : completed[1].id));
+        setCompareB((prev) => (prev && completedIds.has(prev) ? prev : completed[0].id));
       }
 
-      if (errors.length > 0 && backendStatus === 'connected') {
+      if (errors.length > 0) {
         setApiError(errors.join(' · '));
       }
     } catch (err) {
       setApiError(err.message || 'Failed to load account data');
     } finally {
+      refreshing.current = false;
       setLoadingData(false);
+      if (repeatRefresh.current) {
+        repeatRefresh.current = false;
+        void loadDashboardData();
+      }
+    }
+  }
+
+  async function handleSelectScan(jobId) {
+    setSelectedScanId(jobId);
+    if (!jobId) {
+      setResults([]);
+      setBackendDupGroups([]);
+      return;
+    }
+    try {
+      const resData = await api.getAllJobResults(jobId);
+      setResults(Array.isArray(resData?.results) ? resData.results : []);
+      setBackendDupGroups(Array.isArray(resData?.duplicateGroups) ? resData.duplicateGroups : []);
+    } catch {
+      setResults([]);
+      setBackendDupGroups([]);
     }
   }
 
   useEffect(() => {
-    loadDashboardData();
+    if (!refreshing.current) loadDashboardData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  const liveJob = jobs.find(j => ['running', 'claimed', 'queued'].includes(j.status));
+  useEffect(() => {
+    if (activeTab !== 'overview' || !liveJob) return;
+    let stopped = false;
+    let timer;
+    async function poll() {
+      try {
+        if (!document.hidden) {
+          const { jobs: latest } = await api.getJobs({ limit: 50 });
+          if (!stopped && Array.isArray(latest)) {
+            setJobs(latest);
+            if (latest.some(j => j.id === liveJob.id && j.status === 'completed')) void loadDashboardData();
+          }
+        }
+      } catch { /* Retain confirmed progress until the next successful poll. */ }
+      if (!stopped) timer = setTimeout(poll, 3000);
+    }
+    timer = setTimeout(poll, 3000);
+    return () => { stopped = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, liveJob?.id]);
 
   const completedJobs = useMemo(() => jobs.filter((j) => j.status === 'completed'), [jobs]);
   const completedJobIds = useMemo(() => new Set(completedJobs.map((j) => j.id)), [completedJobs]);
@@ -235,12 +329,13 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
       )}
 
       {/* Sidebar */}
-      <aside className={`dl-sidebar${sidebarOpen ? ' open' : ''}`} aria-label="Sidebar">
+      <aside id="disklens-nav" ref={sidebar} className={`dl-sidebar${sidebarOpen ? ' open' : ''}`} aria-label="Sidebar">
         <div className="dl-brand">
           <DiskLensLogo size={36} id="dlSideLogo" />
           <span>DiskLens</span>
         </div>
 
+        {sidebarOpen && <button className="dl-nav-item" onClick={() => setSidebarOpen(false)}>Close menu</button>}
         <nav className="dl-nav" aria-label="Main">
           <span className="dl-nav-lbl">Menu</span>
           {NAV_ITEMS.map(({ id, label, Icon }) => (
@@ -261,13 +356,13 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
           <div className="dl-agent-card-head">
             <span
               className="dl-dot"
-              style={{ background: activeDevices.length > 0 ? '#F97316' : '#64748B' }}
+              style={{ background: onlineAgents.length ? '#4ade80' : activeDevices.length > 0 ? '#F97316' : '#64748B' }}
             />
             <span>
               {onlineAgents.length > 0
                 ? 'Agent connected'
                 : activeDevices.length > 0
-                  ? `${activeDevices.length} agent paired`
+                  ? `${activeDevices.length} ${activeDevices.length === 1 ? 'agent' : 'agents'} paired`
                   : 'No agent paired'}
             </span>
           </div>
@@ -276,28 +371,19 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
       </aside>
 
       {/* Main Content */}
-      <main className="dl-main">
+      <main className="dl-main" inert={sidebarOpen}>
         {/* Topbar */}
         <div className="dl-top">
           <div className="dl-top-left">
             <button
               type="button"
-              className="dl-menu-btn"
+              className="dl-menu-btn" ref={menuButton} aria-controls="disklens-nav" aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen((v) => !v)}
               aria-label="Toggle navigation menu"
             >
-              ☰
+              <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h16M2 10h16M2 15h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
             </button>
-            <label className="dl-srch">
-              <SearchIcon size={18} stroke="currentColor" />
-              <input
-                type="search"
-                aria-label="Search files and folders"
-                placeholder="Search files and folders"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-            </label>
+            <span className="dl-location">Workspace <span aria-hidden="true">/</span> <strong>{NAV_ITEMS.find(item => item.id === activeTab)?.label}</strong></span>
           </div>
 
           <div className="dl-top-right">
@@ -323,31 +409,21 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
           </div>
         </div>
 
-        {apiError && (
-          <div
-            role="alert"
-            style={{
-              padding: '12px 16px',
-              borderRadius: 12,
-              background: 'rgba(220, 38, 38, 0.08)',
-              border: '1px solid rgba(220, 38, 38, 0.25)',
-              color: '#DC2626',
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
-            {apiError}
-          </div>
-        )}
-
+        {['overview','scans'].includes(activeTab) && jobs.filter(j => j.status === 'running' && j.upload)
+          .map(j => <UploadProgress key={j.id} upload={j.upload} />)}
+        {apiError && <Notice retry={loadDashboardData}>{apiError}</Notice>}
+        {loadingData ? <Skeleton /> : <>
         {activeTab === 'overview' && (
           <OverviewPage
             jobs={jobs}
             results={results}
             duplicateGroups={duplicateGroups}
             reclaimableBytes={reclaimableBytes}
+            selectedJobId={selectedScanId || completedJobs[0]?.id || ''}
+            onSelectJob={handleSelectScan}
             loadingData={loadingData}
-            searchQuery={searchQuery}
+            hasAgent={activeDevices.length > 0}
+            error={apiError}
             onNavigate={navigateTo}
             onStartCustomScan={() => {
               setInitialScanMode('custom_scan');
@@ -367,7 +443,7 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
         )}
 
         {activeTab === 'duplicates' && (
-          <DuplicatesPage
+          <DuplicatesPage key={completedJobs[0]?.id} onNavigate={navigateTo} error={apiError}
             jobId={completedJobs[0]?.id || ''}
             duplicateGroups={duplicateGroups}
             reclaimableBytes={reclaimableBytes}
@@ -377,20 +453,22 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
 
         {activeTab === 'history' && (
           <HistoryPage
-            user={user}
             jobs={jobs}
             onNavigate={navigateTo}
             onRefresh={loadDashboardData}
             onCompareJob={(jobId) => {
               setCompareTouched(true);
-              setCompareB(jobId);
+              setCompareA(jobId);
+              if (!compareB || compareB === jobId) {
+                setCompareB(completedJobs.find(job => job.id !== jobId)?.id || '');
+              }
               navigateTo('compare');
             }}
           />
         )}
 
         {activeTab === 'compare' && (
-          <ComparePage
+          <ComparePage onNavigate={navigateTo}
             completedJobs={completedJobs}
             compareA={!loadingData || completedJobIds.has(compareA) ? compareA : ''}
             compareB={!loadingData || completedJobIds.has(compareB) ? compareB : ''}
@@ -400,13 +478,17 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
         )}
 
         {activeTab === 'agent' && (
-          <LocalAgentPage
+          <LocalAgentPage onNavigate={navigateTo}
             agents={agents}
             activeDevices={activeDevices}
             backendStatus={backendStatus}
-            onRefresh={loadDashboardData}
+            onRefresh={async () => {
+              const { devices } = await api.getAgents();
+              setAgents(devices);
+            }}
           />
         )}
+        </>}
       </main>
     </div>
   );

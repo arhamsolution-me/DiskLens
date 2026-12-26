@@ -1,8 +1,11 @@
+import { Dialog } from '../components/Feedback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { formatBytes } from '../lib/diskStats';
 
-export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableBytes, onRefresh }) {
+export default function DuplicatesPage({ onNavigate, error, jobId, duplicateGroups, reclaimableBytes, onRefresh }) {
+  const [review, setReview] = useState(false);
+  const [movedBytes, setMovedBytes] = useState(0);
   const [trashSelection, setTrashSelection] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [pendingRequestId, setPendingRequestId] = useState(null);
@@ -76,7 +79,10 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
   useEffect(() => {
     if (!pendingRequestId || !jobId) return;
     let cancelled = false;
+    let checking = false;
     const timer = setInterval(async () => {
+      if (checking) return;
+      checking = true;
       try {
         const data = await api.getTrashRequests({ jobId, limit: 10 });
         if (cancelled) return;
@@ -96,8 +102,23 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
 
         if (lastResolvedRef.current === match.id) return;
         lastResolvedRef.current = match.id;
+        // Keep the old paths disabled until the refreshed scan replaces them.
+        if (match.status === 'completed' || match.status === 'partial') {
+          api.invalidateJobResultsCache(jobId);
+          try {
+            await onRefresh?.();
+          } catch {
+            setPendingRequestId(null);
+            setTrashSelection({});
+            setStatusMsg({ type: 'error', text: 'Trash request processed. Reload to refresh the file list.' });
+            return;
+          }
+        }
         setPendingRequestId(null);
 
+        const moved = new Set(match.moved_paths || []);
+        setMovedBytes(duplicateGroups.reduce((sum, group) =>
+          sum + group.paths.filter(path => moved.has(path)).length * group.sizeBytes, 0));
         const movedCount = Array.isArray(match.moved_paths) ? match.moved_paths.length : 0;
         const failed = Array.isArray(match.failed_items) ? match.failed_items : [];
         setFailedDetails(failed);
@@ -105,19 +126,15 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
         if (match.status === 'completed') {
           setStatusMsg({
             type: 'success',
-            text: `${movedCount} duplicate file(s) moved to Recycle Bin / Trash.`,
+            text: `${movedCount} duplicate ${movedCount === 1 ? 'file' : 'files'} moved to Recycle Bin / Trash.`,
           });
           setTrashSelection({});
-          api.invalidateJobResultsCache(jobId);
-          if (onRefresh) await onRefresh();
         } else if (match.status === 'partial') {
           setStatusMsg({
             type: 'info',
-            text: `${movedCount} file(s) moved to Recycle Bin / Trash; ${failed.length} could not be moved.`,
+            text: `${movedCount} moved to Trash. ${failed.length} could not be moved.`,
           });
           setTrashSelection({});
-          api.invalidateJobResultsCache(jobId);
-          if (onRefresh) await onRefresh();
         } else if (match.status === 'rejected') {
           setStatusMsg({
             type: 'error',
@@ -130,7 +147,9 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
           });
         }
       } catch {
-        // Retry on next poll tick
+        setStatusMsg({ type: 'info', text: 'Could not check the agent. Retrying…' });
+      } finally {
+        checking = false;
       }
     }, 3000);
 
@@ -138,17 +157,20 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
       cancelled = true;
       clearInterval(timer);
     };
-  }, [pendingRequestId, jobId, onRefresh]);
+  }, [pendingRequestId, jobId, onRefresh, duplicateGroups]);
 
   async function handleMoveToTrash() {
-    if (!jobId || selectedPaths.length === 0) return;
+    if (!jobId || !selectedPaths.length || submitting || pendingRequestId) return;
+    setReview(false);
+    setMovedBytes(0);
     setSubmitting(true);
     setFailedDetails([]);
     setStatusMsg({ type: '', text: '' });
     try {
       const data = await api.createTrashRequest({ jobId, paths: selectedPaths });
       const req = data?.request;
-      if (req?.id) {
+      if (!req?.id) throw new Error('No request ID received. Refresh to check the status.');
+      if (req.id) {
         lastResolvedRef.current = null;
         setPendingRequestId(req.id);
         setStatusMsg({
@@ -167,38 +189,56 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
 
   const bannerStyle =
     statusMsg.type === 'error'
-      ? { color: '#DC2626', background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.25)' }
+      ? { color: 'var(--danger)', background: 'rgba(220,38,38,0.08)', border: '1px solid rgba(220,38,38,0.25)' }
       : statusMsg.type === 'success'
-        ? { color: '#15803D', background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.25)' }
+        ? { color: 'var(--positive)', background: 'rgba(22,163,74,0.08)', border: '1px solid rgba(22,163,74,0.25)' }
         : { color: 'var(--dl-chip-fg)', background: 'var(--dl-chip-bg)', border: '1px solid rgba(249,115,22,0.3)' };
+
+  if (error) return <h1>Duplicates unavailable</h1>;
 
   return (
     <>
+      {review && <Dialog title="Review selected copies" action="Move to Trash" danger
+        close={() => setReview(false)} confirm={handleMoveToTrash}>
+        <p>{selectedPaths.length} selected · {formatBytes(trashTotals.bytes)}. The agent will move these copies to your device’s Trash.</p>
+        <strong>Move to Trash</strong>
+        <ul>{selectedPaths.map(path => <li key={path}>{path}</li>)}</ul>
+        <strong>Keep on this device</strong>
+        <ul>{duplicateGroups.filter(g => trashSelection[g.id]?.length).flatMap(g =>
+          g.paths.filter(path => !selectedPaths.includes(path)).map(path => <li key={path}>{path}</li>))}</ul>
+      </Dialog>}
       <header className="dl-ph">
         <div>
           <h1>Duplicates</h1>
-          <p>Identical files found in your latest scan. One copy of each group is always kept.</p>
+          <p>Identical files found in your latest scan. Select copies to remove. The last copy in each group is protected.</p>
         </div>
         <div className="dl-acts">
-          <button
+          {duplicateGroups.length > 0 && <button
             type="button"
             className="dl-b1"
             disabled={trashTotals.count === 0 || !jobId || busy}
-            onClick={handleMoveToTrash}
+            onClick={() => setReview(true)}
           >
             {submitting
               ? 'Sending…'
               : pendingRequestId
                 ? 'Moving to Trash…'
                 : 'Move selected to Trash'}
-          </button>
+          </button>}
         </div>
       </header>
 
+      {trashTotals.count > 0 && !busy && (
+        <div className="dl-selection">
+          <strong>{trashTotals.count} selected · {formatBytes(trashTotals.bytes)}</strong>
+          <button className="dl-b2" onClick={() => setTrashSelection({})}>Clear</button>
+          <button className="dl-b1" onClick={() => setReview(true)}>Review</button>
+        </div>
+      )}
       <div className="dl-kpi-strip">
         <div className="dl-kpi-cell">
           <div className="dl-kpi-lbl">Reclaimable space</div>
-          <div className="dl-kpi-val" style={{ color: '#F97316' }}>{formatBytes(reclaimableBytes)}</div>
+          <div className="dl-kpi-val" style={{ color: 'var(--focus)' }}>{formatBytes(reclaimableBytes)}</div>
         </div>
         <div className="dl-kpi-cell">
           <div className="dl-kpi-lbl">Duplicate groups</div>
@@ -223,7 +263,7 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
             ...bannerStyle,
           }}
         >
-          <div>{statusMsg.text}</div>
+          <div>{statusMsg.text} {movedBytes > 0 && <strong>{formatBytes(movedBytes)} moved.</strong>}</div>
           {failedDetails.length > 0 && (
             <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontWeight: 500 }}>
               {failedDetails.map((f) => (
@@ -239,7 +279,9 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
       {duplicateGroups.length === 0 ? (
         <section className="dl-card">
           <div className="dl-empty">
-            No duplicate file groups detected yet. Run a scan to analyze file hashes.
+            {!jobId ? 'Complete a scan with duplicate hashing enabled.' : statusMsg.type === 'success'
+              ? 'Cleanup complete. No duplicate groups remain.' : 'No duplicates found in this scan.'}
+            <div><button className="dl-b2" onClick={() => onNavigate('scans')}>Start a scan</button></div>
           </div>
         </section>
       ) : (
@@ -265,7 +307,7 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
                       {g.copies} identical copies · {formatBytes(g.sizeBytes)} each
                     </div>
                   </div>
-                  <span style={{ fontSize: 14, fontWeight: 700, color: '#F97316' }}>
+                  <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--focus)' }}>
                     {formatBytes(g.reclaimableBytes)}
                   </span>
                 </div>
@@ -276,7 +318,7 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
                     const disableCheck = busy || (!isTrash && picked.length >= g.paths.length - 1);
                     return (
                       <label
-                        key={p}
+                        key={p} className="dl-copy"
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -284,7 +326,7 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
                           padding: '8px 0',
                           borderBottom: '1px solid var(--dl-border)',
                           cursor: disableCheck ? 'not-allowed' : 'pointer',
-                          opacity: disableCheck ? 0.65 : 1,
+                          opacity: busy ? 0.75 : 1,
                         }}
                       >
                         <input
@@ -294,11 +336,12 @@ export default function DuplicatesPage({ jobId, duplicateGroups, reclaimableByte
                           onChange={() => toggleTrashCopy(g.id, p)}
                           style={{ width: 18, height: 18, accentColor: '#F97316' }}
                         />
-                        <span style={{ flex: 1, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13, color: 'var(--dl-text-secondary)', overflowWrap: 'anywhere' }}>
-                          {p}
+                        <span className="dl-path" title={p}>
+                          <strong>{p.split(/[\\/]/).pop()}</strong>
+                          <span>{p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1)}</span>
                         </span>
                         <span className={`dl-chip${isTrash ? ' neutral' : ''}`}>
-                          {isTrash ? 'Trash' : 'Keep'}
+                          {isTrash ? 'Trash' : disableCheck && !busy ? 'Protected' : 'Keep'}
                         </span>
                       </label>
                     );

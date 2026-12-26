@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const MAX_RESULTS_BATCH_SIZE = 500;
+export const MAX_RESULTS_BATCH_SIZE = 5000;
 export const MAX_EVENT_TYPE_LENGTH = 64;
 export const MAX_ERROR_MESSAGE_LENGTH = 1000;
 export const MAX_PAGE_SIZE = 1000;
@@ -77,6 +77,12 @@ export const progressReportSchema = z
     jobId: z.string().uuid('jobId must be a valid UUID').optional(),
     status: normalizedAgentStatusSchema.optional(),
     progress: z.number().int('progress must be an integer').min(-1).max(100).optional(),
+    upload: z.object({
+      confirmed: z.number().int().nonnegative(),
+      total: z.number().int().nonnegative(),
+      rate: z.number().nonnegative(),
+      retrying: z.boolean(),
+    }).strict().refine(v => v.confirmed <= v.total).optional(),
     percent: z.number().int('percent must be an integer').min(-1).max(100).optional(),
     filesScanned: z.number().int('filesScanned must be an integer').nonnegative().optional(),
     bytesScanned: z.number().int('bytesScanned must be an integer').nonnegative().optional(),
@@ -87,7 +93,7 @@ export const progressReportSchema = z
     const hasPercent = data.percent !== undefined;
     const hasStatus = data.status !== undefined;
 
-    if (!hasProgress && !hasPercent && !hasStatus) {
+    if (!hasProgress && !hasPercent && !hasStatus && !data.upload) {
       ctx.addIssue({
         code: 'custom',
         message: 'At least one of status, progress, or percent is required',
@@ -134,8 +140,8 @@ function hasDisallowedKey(value: unknown): string | null {
 const allowedFileMetadataSchema = z
   .object({
     name: z.string().trim().min(1, 'name is required').max(512, 'name is too long'),
-    path: z.string().trim().min(1, 'path is required').max(4096, 'path is too long'),
-    extension: z.string().trim().max(64, 'extension is too long').optional().default(''),
+    path: z.string().min(1, 'path is required').max(4096, 'path is too long').refine(v => !!v.trim()),
+    extension: z.string().trim().optional().default('').transform((v) => v.slice(0, 64)),
     size: z.number().int('size must be an integer').nonnegative('size must be non-negative'),
     lastModified: z
       .number()
@@ -209,6 +215,7 @@ export const errorReportSchema = z
 export type ErrorReportInput = z.infer<typeof errorReportSchema>;
 
 export const getJobResultsQuerySchema = z.object({
+  recordsOnly: z.literal('true').optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(50),
   duplicatesOnly: z

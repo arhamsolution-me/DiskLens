@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { useEffect, useState } from 'react';
+import { Dialog } from './Feedback';
+import { setPersistence } from '../lib/sessionStorage';
 import { supabase } from '../lib/supabase';
 import { DiskLensLogo, ThemeSwitch } from './Icons';
 import '../styles/login-split.css';
@@ -284,7 +285,7 @@ function passwordStrength(pw) {
   return { score: 3, label: 'Strong' };
 }
 
-export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
+export default function LoginPage({ initialError = '', onSuccess, dark, onToggleTheme }) {
   const [mode, setMode] = useState('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -294,26 +295,34 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
   const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [capsOn, setCapsOn] = useState(false);
   const [capsOnConfirm, setCapsOnConfirm] = useState(false);
-  const [success, setSuccess] = useState(false);
-  const successTimer = useRef(null);
-  const [cardAnim, setCardAnim] = useState(null);
-  const flipTimer = useRef(null);
-  const sweepTimer = useRef(null);
-  const cardRef = useRef(null);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState('');
 
-  useEffect(
-    () => () => {
-      clearTimeout(successTimer.current);
-      clearTimeout(flipTimer.current);
-      clearTimeout(sweepTimer.current);
-    },
-    []
-  );
+  async function requestReset() {
+    if (resetBusy) return;
+    const address = normalizeEmail(email);
+    const invalid = validateEmail(address);
+    if (invalid) return setResetError(invalid);
+    setResetBusy(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(address, { redirectTo: window.location.origin + '/' });
+      if (error) throw error;
+      setResetOpen(false);
+      setError('');
+      setMessage('If this account exists, check your inbox for a password reset link.');
+    } catch (err) {
+      setResetError(err.message || 'Could not request a reset link. Please retry.');
+    } finally {
+      setResetBusy(false);
+    }
+  }
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [message, setMessage] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
-  const [failCount, setFailCount] = useState(0);
+  const [, setFailCount] = useState(0);
   const [lockLeft, setLockLeft] = useState(0);
   const [termsAccepted, setTermsAccepted] = useState(false);
 
@@ -330,7 +339,7 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (loading || lockLeft > 0) return;
+    if (loading || resetOpen || lockLeft > 0) return;
 
     setError('');
     setMessage('');
@@ -354,6 +363,7 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
 
     if (Object.values(nextFieldErrors).some(Boolean)) {
       setFieldErrors(nextFieldErrors);
+      requestAnimationFrame(() => document.querySelector('.auth-form [aria-invalid="true"]')?.focus());
       return;
     }
 
@@ -361,6 +371,7 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
     setEmail(normalizedEmail);
     setLoading(true);
     try {
+      setPersistence(keepSignedIn);
       if (mode === 'login') {
         const { data, error: err } = await supabase.auth.signInWithPassword({
           email: normalizedEmail,
@@ -368,8 +379,7 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
         });
         if (err) throw err;
         setFailCount(0);
-        setSuccess(true);
-        successTimer.current = setTimeout(() => onSuccess?.(data.user), 1800);
+        onSuccess?.(data.user);
       } else {
         const { data, error: err } = await supabase.auth.signUp({
           email: normalizedEmail,
@@ -391,8 +401,7 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
             });
         }
         if (data.session) {
-          setSuccess(true);
-          successTimer.current = setTimeout(() => onSuccess?.(data.user), 1800);
+          onSuccess?.(data.user);
         } else {
           setMessage('Account created. Check your email to confirm before signing in.');
         }
@@ -421,6 +430,7 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
 
   function applyMode(nextMode) {
     setMode(nextMode);
+    setTermsAccepted(false);
     setError('');
     setMessage('');
     setFieldErrors({});
@@ -431,47 +441,10 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
   }
 
   function switchMode(nextMode) {
-    if (nextMode === mode || cardAnim) return;
-    const dir = nextMode === 'signup' ? 'fwd' : 'back';
-    clearTimeout(flipTimer.current);
-    clearTimeout(sweepTimer.current);
-
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      applyMode(nextMode);
-      return;
-    }
-
-    const card = cardRef.current;
-    const h0 = card ? card.offsetHeight : 0;
-    if (card) {
-      card.style.height = `${h0}px`;
-      card.style.overflow = 'hidden';
-    }
-    setCardAnim(`exit-${dir}`);
-
-    flipTimer.current = setTimeout(() => {
-      flushSync(() => {
-        applyMode(nextMode);
-        setCardAnim(`enter-${dir}`);
-      });
-      if (card) {
-        card.style.height = 'auto';
-        const h1 = card.offsetHeight;
-        card.style.height = `${h0}px`;
-        void card.offsetHeight;
-        card.style.transition =
-          'height 320ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease';
-        card.style.height = `${h1}px`;
-        sweepTimer.current = setTimeout(() => {
-          card.style.transition = '';
-          card.style.height = '';
-          card.style.overflow = '';
-          setCardAnim(null);
-        }, 340);
-      } else {
-        setCardAnim(null);
-      }
-    }, 200);
+    if (nextMode === mode || loading) return;
+    setShowPass(false);
+    setShowConfirm(false);
+    applyMode(nextMode);
   }
 
   function handleCapsKey(e, setter) {
@@ -483,7 +456,7 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
   const strength = passwordStrength(password);
 
   return (
-    <div className="auth-page">
+    <div className="auth-page" data-mode={mode}>
       <div className="auth-shell">
         <aside className="auth-brand">
           <div className="auth-brand-bg" aria-hidden="true" />
@@ -555,12 +528,12 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
               </p>
             </header>
 
-            <div ref={cardRef} className={`auth-card${cardAnim ? ` anim-${cardAnim}` : ''}`}>
-              <div className="auth-seg" role="tablist" aria-label="Authentication mode">
+            <div className="auth-card">
+              <div className="auth-seg" role="group" aria-label="Authentication mode">
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={mode === 'login'}
+                  disabled={loading}
+                  aria-pressed={mode === 'login'}
                   className={`auth-seg-btn${mode === 'login' ? ' active' : ''}`}
                   onClick={() => switchMode('login')}
                 >
@@ -568,8 +541,8 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
                 </button>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={mode === 'signup'}
+                  disabled={loading}
+                  aria-pressed={mode === 'signup'}
                   className={`auth-seg-btn${mode === 'signup' ? ' active' : ''}`}
                   onClick={() => switchMode('signup')}
                 >
@@ -648,10 +621,8 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
                       <button
                         type="button"
                         className="auth-forgot"
-                        onClick={() => {
-                          setError('');
-                          setMessage('Password reset links can be requested from your Supabase project.');
-                        }}
+                        disabled={loading}
+                        onClick={() => { setResetError(''); setResetOpen(true); }}
                       >
                         Forgot password?
                       </button>
@@ -723,7 +694,7 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
                       <input
                         id="dl-confirm"
                         className={`auth-input auth-input--password${capsOnConfirm ? ' auth-input--caps' : ''}`}
-                        type={showPass ? 'text' : 'password'}
+                        type={showConfirm ? 'text' : 'password'}
                         required
                         maxLength={PASSWORD_MAX}
                         autoComplete="new-password"
@@ -741,10 +712,10 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
                       <button
                         type="button"
                         className="auth-eye-btn"
-                        onClick={() => setShowPass((v) => !v)}
-                        aria-label={showPass ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowConfirm((v) => !v)}
+                        aria-label={showConfirm ? 'Hide confirmation password' : 'Show confirmation password'}
                       >
-                        {showPass ? <EyeOffIcon /> : <EyeIcon />}
+                        {showConfirm ? <EyeOffIcon /> : <EyeIcon />}
                       </button>
                     </div>
                     {fieldErrors.confirmPass && (
@@ -848,18 +819,46 @@ export default function LoginPage({ onSuccess, dark, onToggleTheme }) {
         </main>
       </div>
 
-      {success && (
-        <div className="auth-success" role="status" aria-live="assertive">
-          <svg className="auth-success-check" viewBox="0 0 52 52" aria-hidden="true">
-            <circle className="auth-success-circle" cx="26" cy="26" r="24" />
-            <path className="auth-success-tick" d="M14 27l8 8 16-16" />
-          </svg>
-          <p className="auth-success-text">
-            {mode === 'login' ? 'Welcome back!' : 'Account created!'}
-          </p>
-          <p className="auth-success-sub">Taking you to your dashboard…</p>
-        </div>
+      {resetOpen && (
+        <Dialog title="Reset your password" close={() => setResetOpen(false)}
+          busy={resetBusy} confirm={requestReset} action="Send reset link">
+          <label className="dl-fld">Account email
+            <input type="email" className="dl-input" autoComplete="email" required value={email}
+              onChange={e => { setEmail(e.target.value); setResetError(''); }} />
+          </label>
+          {resetError && <p role="alert">{resetError}</p>}
+        </Dialog>
       )}
     </div>
   );
+}
+
+export function PasswordUpdate({ close, signOutError }) {
+  const [password, setPassword] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  async function update() {
+    if (busy) return;
+    const invalid = validatePassword(password);
+    if (invalid || password !== repeat) return setError(invalid || 'Passwords do not match.');
+    setBusy(true);
+    try {
+      const result = await supabase.auth.updateUser({ password });
+      if (result.error) throw result.error;
+      setDone(true);
+    } catch (err) {
+      setError(err.message || 'Could not update password. Request another link.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return done ? <main className="dl-card" role="status">Password updated. {signOutError}
+    <button className="dl-b1" onClick={close}>Return to sign in</button>
+  </main> : <Dialog title="Set a new password" close={close} action="Update password" confirm={update} busy={busy}>
+    <label className="dl-fld">New password<input className="dl-input" type="password" autoComplete="new-password" required value={password} onChange={e => setPassword(e.target.value)} /></label>
+    <label className="dl-fld">Confirm password<input className="dl-input" type="password" autoComplete="new-password" required value={repeat} onChange={e => setRepeat(e.target.value)} /></label>
+    {(error || signOutError) && <p role="alert">{error || signOutError}</p>}
+  </Dialog>;
 }

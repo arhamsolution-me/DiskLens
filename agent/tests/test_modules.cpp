@@ -1,3 +1,4 @@
+#include "../reporting/upload_queue.h"
 #include "../common/declarations.cpp"
 
 #include <cassert>
@@ -110,10 +111,10 @@ int main() {
     assert(reporting::reportProgress(""));
     assert(mock::lastPath() == "/api/jobs/job-1/progress");
 
-    // Batching: >500 results split into <=500 chunks for Backend validation
+    // Batching: >5000 results split into <=5000 chunks for Backend validation
     std::vector<std::string> manyRecords;
-    manyRecords.reserve(505);
-    for (int i = 0; i < 505; ++i) {
+    manyRecords.reserve(5005);
+    for (int i = 0; i < 5005; ++i) {
         manyRecords.push_back(nlohmann::json({
             {"name", "file_" + std::to_string(i) + ".txt"},
             {"path", "C:\\scan\\file_" + std::to_string(i) + ".txt"},
@@ -122,6 +123,14 @@ int main() {
             {"lastModified", 1700000000}
         }).dump());
     }
+    assert(!reporting::reportResults("job-batch", {R"({"token":"secret"})"}));
+    mock::setResponse(200, R"({"accepted":1})");
+    assert(reporting::reportResults("job-batch", {R"({"name":"token","path":"content=x"})"}));
+    mock::setResponse(200, R"({"accepted":0})");
+    assert(!reporting::reportResults("job-batch", {manyRecords.front()}));
+    mock::setResponse(400, "{}");
+    assert(!reporting::reportResults("job-batch", {manyRecords.front()}));
+    mock::reset();
     assert(reporting::reportResults("job-batch", manyRecords));
     assert(mock::lastPath() == "/api/jobs/job-batch/results");
     {
@@ -130,6 +139,15 @@ int main() {
         assert(lastBatch["files"].size() == 5);
     }
 
+    const auto replay = "test-resume";
+    if (!uploads::queued(replay)) assert(uploads::append(replay, {manyRecords.front()}, 0));
+    assert(!uploads::append(replay, {manyRecords.front()}, 0));
+    mock::setResponse(400, "{}");
+    assert(!uploads::pump(replay,1,10,"completed"));
+    assert(uploads::queued(replay)==1);
+    mock::reset();
+    assert(uploads::pump(replay,1,10,"completed"));
+    assert(uploads::queued(replay)==0);
     std::cout << "All module tests passed" << std::endl;
     return 0;
 }

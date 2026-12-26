@@ -1,21 +1,27 @@
-import { useEffect, useState } from 'react';
+import { Dialog } from '../components/Feedback';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api';
 import { formatBytes, formatCount, formatDateTime, formatDuration } from '../lib/diskStats';
 import FolderTreeTable from '../components/FolderTreeTable';
 
-export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRefresh }) {
+export default function HistoryPage({ jobs, onNavigate, onCompareJob, onRefresh }) {
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [results, setResults] = useState([]);
   const [totalResults, setTotalResults] = useState(0);
   const [loadingResults, setLoadingResults] = useState(false);
   const [resultsError, setResultsError] = useState('');
   const [menu, setMenu] = useState(null);
+  const [confirmId, setConfirmId] = useState(null);
+  const trigger = useRef(null);
+  const detail = useRef(null);
+  const menuRef = useRef(null);
   const [deletingJobId, setDeletingJobId] = useState(null);
   const [deleteErr, setDeleteErr] = useState('');
 
   useEffect(() => {
     if (!selectedJobId) return;
+    detail.current?.focus();
     let cancelled = false;
     setLoadingResults(true);
     setResultsError('');
@@ -42,8 +48,28 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
 
   useEffect(() => {
     if (!menu) return;
+    const items = [...menuRef.current.querySelectorAll('[role=menuitem]')];
+    items[0]?.focus();
     const close = (e) => {
-      if (e.key === 'Escape' || e.type === 'mousedown') setMenu(null);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const i = items.indexOf(document.activeElement);
+        items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+        return;
+      }
+      if (e.key === 'Tab') {
+        setMenu(null);
+        trigger.current?.focus();
+        return;
+      }
+      if (e.key === 'Escape') {
+        trigger.current?.focus();
+        setMenu(null);
+        return;
+      }
+      if (e.type === 'mousedown' && !trigger.current?.contains(e.target) && menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenu(null);
+      }
     };
     document.addEventListener('mousedown', close);
     document.addEventListener('keydown', close);
@@ -55,10 +81,8 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
 
   async function handleDeleteJob(jobId) {
     setMenu(null);
-    const ok = window.confirm(
-      'Delete this scan and all of its results? This cannot be undone.',
-    );
-    if (!ok) return;
+    if (deletingJobId) return;
+    setConfirmId(null);
     setDeletingJobId(jobId);
     setDeleteErr('');
     try {
@@ -77,10 +101,14 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
 
   function openMenuFor(e, jobId) {
     const rect = e.currentTarget.getBoundingClientRect();
+    trigger.current = e.currentTarget;
+    const { right, bottom, top: topPos } = rect;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
     // right-align the menu under the ⋮ button, clamped to the viewport
-    const left = Math.min(Math.max(rect.right - MENU_WIDTH, 8), window.innerWidth - MENU_WIDTH - 8);
-    const enoughBelow = window.innerHeight - rect.bottom > 160;
-    const top = enoughBelow ? rect.bottom + 4 : Math.max(rect.top - 160, 8);
+    const left = Math.min(Math.max(right - MENU_WIDTH, 8), vw - MENU_WIDTH - 8);
+    const enoughBelow = vh - bottom > 160;
+    const top = enoughBelow ? bottom + 4 : Math.max(topPos - 160, 8);
     setMenu({ jobId, x: left, y: top });
   }
 
@@ -88,10 +116,15 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
 
   return (
     <>
+      {confirmId && <Dialog title="Delete scan record?" action="Delete scan" danger
+        close={() => { setConfirmId(null); trigger.current?.focus(); }} confirm={() => handleDeleteJob(confirmId)}>
+        <p>{formatDateTime(jobs.find(job => job.id === confirmId)?.created_at)}</p>
+        <p>This permanently removes the scan and its results from history. Files on your computer stay unchanged.</p>
+      </Dialog>}
       <header className="dl-ph">
         <div>
           <h1>Scan history</h1>
-          <p>Every scan DiskLens has run for {user?.email}.</p>
+          <p>Review past scans, explore folders or compare results.</p>
         </div>
         <div className="dl-acts">
           <button type="button" className="dl-b1" onClick={() => onNavigate('scans')}>
@@ -101,7 +134,7 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
       </header>
 
       {deleteErr && (
-        <div role="alert" style={{ fontSize: 13, fontWeight: 600, color: '#DC2626', marginBottom: 10 }}>
+        <div role="alert" style={{ fontSize: 13, fontWeight: 600, color: 'var(--danger)', marginBottom: 10 }}>
           {deleteErr}
         </div>
       )}
@@ -111,7 +144,7 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
           <div className="dl-empty">No scan history recorded for your account yet.</div>
         ) : (
           <div className="dl-tbw" style={{ border: 0 }}>
-            <table className="dl-tb dl-tb-center">
+            <table className="dl-tb dl-history">
               <thead>
                 <tr>
                   <th scope="col">Date</th>
@@ -126,22 +159,21 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
               </thead>
               <tbody>
                 {jobs.map((j) => {
-                  const isSelected = selectedJobId === j.id;
                   const isDeleting = deletingJobId === j.id;
                   return (
-                    <tr key={j.id}>
-                      <td>{formatDateTime(j.created_at)}</td>
-                      <td style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13 }}>
+                    <tr key={j.id} className={selectedJobId === j.id ? "dl-selected" : undefined}>
+                      <td data-label="Date">{formatDateTime(j.created_at)}</td>
+                      <td data-label="Folder" style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13 }}>
                         {j.target_path || (j.scan_mode === 'full_scan' ? '/ (Entire system)' : 'User folders')}
                       </td>
-                      <td>{j.scan_mode}</td>
-                      <td className="r">{formatBytes(j.bytes_scanned)}</td>
-                      <td className="r">{formatCount(j.files_scanned)}</td>
-                      <td className="r">{formatDuration(j.started_at, j.completed_at)}</td>
-                      <td>
+                      <td data-label="Mode">{(j.scan_mode || 'Unknown').replaceAll('_', ' ')}</td>
+                      <td data-label="Size" className="r">{formatBytes(j.bytes_scanned)}</td>
+                      <td data-label="Files" className="r">{formatCount(j.files_scanned)}</td>
+                      <td data-label="Duration" className="r">{formatDuration(j.started_at, j.completed_at)}</td>
+                      <td data-label="Status">
                         <span className={`dl-chip${j.status === 'completed' ? '' : ' neutral'}`}>{j.status}</span>
                       </td>
-                      <td className="r">
+                      <td data-label="Actions" className="r">
                         <button
                           type="button"
                           aria-label={`Actions for scan ${formatDateTime(j.created_at)}`}
@@ -181,6 +213,7 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
       {menu &&
         createPortal(
           <div
+            ref={menuRef}
             role="menu"
             style={{
               position: 'fixed',
@@ -252,10 +285,10 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
                   <button
                     type="button"
                     role="menuitem"
-                    style={{ ...menuItemBase, color: '#DC2626' }}
+                    style={{ ...menuItemBase, color: 'var(--danger)' }}
                     onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(220, 38, 38, 0.08)'; }}
                     onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; }}
-                    onClick={() => handleDeleteJob(menu.jobId)}
+                    onClick={() => { setConfirmId(menu.jobId); setMenu(null); }}
                   >
                     Delete scan
                   </button>
@@ -267,7 +300,7 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
         )}
 
       {selectedJob && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }} aria-label="Selected scan folder breakdown">
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }} aria-label="Selected scan folder breakdown" ref={detail} tabIndex={-1}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: 'var(--dl-text)' }}>
@@ -276,7 +309,7 @@ export default function HistoryPage({ user, jobs, onNavigate, onCompareJob, onRe
             </div>
             <button
               type="button"
-              onClick={() => setSelectedJobId(null)}
+              onClick={() => { setSelectedJobId(null); trigger.current?.focus(); }}
               style={{
                 background: 'none',
                 border: 0,

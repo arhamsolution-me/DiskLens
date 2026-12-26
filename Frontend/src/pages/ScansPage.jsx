@@ -37,7 +37,7 @@ export default function ScansPage({
   }, [initialMode]);
 
   useEffect(() => {
-    if (!selectedDeviceId && activeDevices.length > 0) {
+    if (!activeDevices.some(d => d.id === selectedDeviceId) && activeDevices.length > 0) {
       setSelectedDeviceId(activeDevices[0].id);
     }
   }, [activeDevices, selectedDeviceId]);
@@ -48,11 +48,16 @@ export default function ScansPage({
   const runningJob = jobs.find((j) => j.status === 'running' || j.status === 'claimed') || null;
   const queuedJob = !runningJob ? jobs.find((j) => j.status === 'queued') || null : null;
   const stoppableJob = runningJob || queuedJob;
-  const runningProgress = runningJob ? Math.max(8, Number(runningJob.progress) || 0) : 0;
+  const runningProgress = Math.min(100, Math.max(0, Number(runningJob?.progress) || 0));
+  const device = activeDevices.find(d => d.id === selectedDeviceId);
+  const path = targetPath.trim();
+  const invalidPath = path && (!/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(path) || path.split(/[\\/]/).includes('..'));
+  const phase = queuedJob ? 'Queued' : runningJob?.status === 'claimed' ? 'Connecting'
+    : runningProgress >= 98 ? 'Fetching Results' : 'Scanning';
 
   useEffect(() => {
     if (activeJobs.length === 0) return;
-    const t = setInterval(() => onRefresh(), 3000);
+    const t = setInterval(() => { if (!document.hidden) onRefresh(); }, 3000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeJobs.length, runningJob?.id]);
@@ -152,12 +157,18 @@ export default function ScansPage({
 
   async function handleCreateScan(e) {
     if (e?.preventDefault) e.preventDefault();
+    if (creatingScan || stoppableJob) return;
+    if (scanMode === 'custom_scan' && invalidPath) {
+      document.getElementById('scan-path')?.focus();
+      return;
+    }
     setScanMsg({ type: '', text: '' });
 
-    if (!selectedDeviceId) {
+    if (!selectedDeviceId || !device) {
       setScanMsg({ type: 'error', text: 'Pair a Local Agent first to run scans on your computer.' });
       return;
     }
+
     if (scanMode === 'custom_scan' && !targetPath.trim()) {
       setScanMsg({ type: 'error', text: 'Enter a target folder path (e.g. E:\\Projects).' });
       return;
@@ -169,6 +180,16 @@ export default function ScansPage({
 
     setCreatingScan(true);
     try {
+      // The first dashboard snapshot can predate the agent's first heartbeat.
+      const { devices } = await api.getAgents();
+      const current = devices.find(d => d.id === selectedDeviceId && !d.revokedAt && !d.revoked_at);
+      if (!current || !['online', 'paired'].includes(current.status)) {
+        setScanMsg({ type: 'error', text: current?.status === 'registered'
+          ? 'Waiting for the first agent heartbeat. Keep the agent running and retry shortly.'
+          : 'Your Local Agent is offline. Please start the agent on your computer to run a scan.' });
+        await onRefresh();
+        return;
+      }
       const created = await api.createJob({
         deviceId: selectedDeviceId,
         scanMode,
@@ -223,10 +244,10 @@ export default function ScansPage({
 
   const noticeStyle =
     scanMsg.type === 'error'
-      ? { color: '#DC2626', background: 'rgba(220,38,38,0.08)' }
+      ? { color: 'var(--danger)', background: 'rgba(220,38,38,0.08)' }
       : scanMsg.type === 'info'
         ? { color: 'var(--dl-chip-fg)', background: 'var(--dl-chip-bg)' }
-        : { color: '#15803D', background: 'rgba(22,163,74,0.08)' };
+        : { color: 'var(--positive)', background: 'rgba(22,163,74,0.08)' };
 
   return (
     <>
@@ -245,7 +266,7 @@ export default function ScansPage({
               <button
                 type="button"
                 className="dl-liq"
-                disabled={creatingScan || Boolean(runningJob)}
+                disabled={creatingScan || Boolean(stoppableJob)}
                 onClick={handleCreateScan}
               >
                 <span
@@ -258,10 +279,10 @@ export default function ScansPage({
                   {runningProgress < 100 && <span className="dl-w dl-w1" />}
                   {runningProgress < 100 && <span className="dl-w dl-w2" />}
                 </span>
-                <span className="dl-lb" style={{ color: '#EA580C' }}>
+                <span className="dl-lb" style={{ color: 'var(--focus)' }}>
                   {runningJob
-                    ? `Scanning… ${runningJob.progress ?? 0}%`
-                    : creatingScan
+                    ? `${phase} · ${runningProgress}%`
+                    : queuedJob ? 'Queued' : creatingScan
                       ? 'Starting…'
                       : 'Start scan'}
                 </span>
@@ -271,7 +292,7 @@ export default function ScansPage({
                     aria-hidden="true"
                     style={{ clipPath: `inset(${Math.max(0, 100 - runningProgress)}% 0 0 0)` }}
                   >
-                    {`Scanning… ${runningJob.progress ?? 0}%`}
+                    {`${phase} · ${runningProgress}%`}
                   </span>
                 )}
               </button>
@@ -284,7 +305,7 @@ export default function ScansPage({
                   onClick={handleStopScan}
                   style={{
                     borderColor: '#DC2626',
-                    color: '#DC2626',
+                    color: 'var(--danger)',
                     minHeight: 52,
                     borderRadius: 99,
                     padding: '0 22px',
@@ -300,7 +321,7 @@ export default function ScansPage({
 
       <section className="dl-card">
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-          <div className="dl-seg" role="radiogroup" aria-label="Scan mode">
+          <div className="dl-seg" role="group" aria-label="Scan mode">
             {[
               ['quick_scan', 'Quick scan'],
               ['custom_scan', 'Custom folder'],
@@ -309,9 +330,12 @@ export default function ScansPage({
               <button
                 key={val}
                 type="button"
+                aria-pressed={scanMode === val}
                 className={`dl-seg-btn${scanMode === val ? ' active' : ''}`}
                 onClick={() => {
+                  if (val === scanMode) return;
                   setScanMode(val);
+                  setFullScanApproved(false);
                   setScanMsg({ type: '', text: '' });
                 }}
               >
@@ -356,19 +380,20 @@ export default function ScansPage({
               <span>Target device</span>
               <select
                 className="dl-select"
-                value={selectedDeviceId}
-                onChange={(e) => setSelectedDeviceId(e.target.value)}
+                aria-label="Target device" disabled={!activeDevices.length} value={selectedDeviceId}
+                onChange={(e) => { setSelectedDeviceId(e.target.value); setFullScanApproved(false); }}
               >
                 {activeDevices.length === 0 ? (
-                  <option value="">No paired agents found — pair one in Local Agent</option>
+                  <option value="">No devices paired</option>
                 ) : (
                   activeDevices.map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.deviceName || d.device_name} ({d.osName || d.os_name}) · {d.status}
+                      {d.deviceName || d.device_name} ({d.osName || d.os_name})
                     </option>
                   ))
                 )}
               </select>
+              {device && <span className="dl-device-state">Last reported status · {device.status || 'Unknown'}</span>}
             </label>
 
             {scanMode === 'custom_scan' && (
@@ -377,17 +402,19 @@ export default function ScansPage({
                 <input
                   className="dl-input"
                   type="text"
+                  aria-label="Folder path" id="scan-path" maxLength={1024} aria-invalid={Boolean(invalidPath)} aria-describedby="path-help"
                   value={targetPath}
-                  onChange={(e) => setTargetPath(e.target.value)}
+                  onChange={(e) => { setTargetPath(e.target.value); setScanMsg({ type: '', text: '' }); }}
                   placeholder="E:\Projects"
                 />
+                <span id="path-help" role={invalidPath ? 'alert' : undefined}>{invalidPath ? 'Use an absolute path without parent traversal (..).' : 'Example: E:\\Projects or /home/user/Projects'}</span>
               </label>
             )}
           </div>
 
           {scanMode === 'full_scan' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="dl-dup-box" style={{ fontSize: 13, color: 'var(--dl-text-secondary)' }}>
+              <div className="dl-dup-box dl-permission" style={{ fontSize: 13, color: 'var(--dl-text-secondary)' }}>
                 Full system scan runs across your entire primary drive automatically — no path needed. Your selected options above (hidden files, hashing, and ignoring package/module folders) are applied automatically.
               </div>
               <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, fontSize: 14, color: 'var(--dl-text-secondary)', cursor: 'pointer' }}>
@@ -419,6 +446,10 @@ export default function ScansPage({
         </form>
       </section>
 
+      {stoppableJob && <div className="dl-scan-phase" role="status">
+        {phase}{queuedJob && ' · Waiting for the agent'}
+        <progress aria-label="Scan progress" value={runningJob ? runningProgress : undefined} max="100" />
+      </div>}
       {runningJob ? (
         <div aria-busy="true" aria-label="Scanning disk" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="dl-kpi-strip">
@@ -430,7 +461,9 @@ export default function ScansPage({
             </div>
             <div className="dl-kpi-cell">
               <div className="dl-kpi-lbl">Progress</div>
-              <div className="dl-kpi-val" style={{ color: '#F97316' }}>{runningJob.progress ?? 0}%</div>
+              <div className="dl-kpi-val" style={{ color: 'var(--focus)', fontSize: runningProgress >= 98 ? 16 : undefined }}>
+                {runningProgress >= 98 ? 'Fetching Results' : `${runningProgress}%`}
+              </div>
             </div>
             <div className="dl-kpi-cell">
               <div className="dl-kpi-lbl">Files scanned</div>

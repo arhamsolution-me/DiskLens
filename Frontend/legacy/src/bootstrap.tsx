@@ -5,7 +5,7 @@ import { App } from './App';
 import { AuthProvider } from './lib/AuthProvider';
 import { ThemeProvider } from './lib/ThemeProvider';
 import { initTheme } from './lib/theme';
-import './styles/theme.css';
+import '../../src/styles/theme.css';
 
 initTheme();
 

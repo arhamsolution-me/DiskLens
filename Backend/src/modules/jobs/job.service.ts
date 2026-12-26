@@ -247,7 +247,7 @@ export class JobService {
     if (row.user_id !== userId) {
       throw new JobServiceError(403, 'FORBIDDEN', 'You do not own this scan job');
     }
-    if (row.status === 'running' || row.status === 'queued') {
+    if (row.status === 'running') {
       throw new JobServiceError(
         409,
         'JOB_ACTIVE',

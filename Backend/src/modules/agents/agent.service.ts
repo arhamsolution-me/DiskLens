@@ -273,17 +273,48 @@ export function createSupabaseAgentRepository(supabaseAdmin: SupabaseClient): Ag
         throw new AgentServiceError(500, "DB_ERROR", "Failed to list devices");
       }
 
-      return (data ?? []).map((row) => ({
-        id: row.id,
-        userId: row.user_id,
-        installationId: row.installation_id,
-        deviceName: row.device_name,
-        osName: row.os_name,
-        agentVersion: row.agent_version,
-        status: row.status,
-        lastSeenAt: row.last_seen_at,
-        revokedAt: row.revoked_at,
-      }));
+      const nowMs = Date.now();
+      const staleCutoffMs = nowMs - 2 * 60 * 1000;
+      const autoRevokeCutoffMs = nowMs - 24 * 60 * 60 * 1000;
+      const autoRevokeIds: string[] = [];
+      const resolveStatus = (status: string, lastSeenAt: string | null, revokedAt: string | null) => {
+        if (revokedAt) return "offline";
+        if (status === "online" || status === "paired") {
+          const seenMs = lastSeenAt ? Date.parse(lastSeenAt) : NaN;
+          if (!Number.isFinite(seenMs) || seenMs < staleCutoffMs) return "offline";
+        }
+        return status;
+      };
+
+      const mapped = (data ?? []).map((row) => {
+        const seenMs = row.last_seen_at ? Date.parse(row.last_seen_at) : NaN;
+        let revokedAt = row.revoked_at;
+        if (!revokedAt && Number.isFinite(seenMs) && seenMs < autoRevokeCutoffMs) {
+          revokedAt = new Date(nowMs).toISOString();
+          autoRevokeIds.push(row.id);
+        }
+        return {
+          id: row.id,
+          userId: row.user_id,
+          installationId: row.installation_id,
+          deviceName: row.device_name,
+          osName: row.os_name,
+          agentVersion: row.agent_version,
+          status: resolveStatus(row.status, row.last_seen_at, revokedAt),
+          lastSeenAt: row.last_seen_at,
+          revokedAt,
+        };
+      });
+
+      if (autoRevokeIds.length > 0) {
+        await supabaseAdmin
+          .from("devices")
+          .update({ revoked_at: new Date(nowMs).toISOString(), status: "offline" })
+          .in("id", autoRevokeIds)
+          .is("revoked_at", null);
+      }
+
+      return mapped;
     },
 
     async findDeviceById(deviceId) {

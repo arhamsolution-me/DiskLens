@@ -11,17 +11,17 @@ import {
 } from '../components/Icons';
 
 const INSTALL_CMDS = {
-  unix: 'cd agent && make',
-  win: 'Sign in on DiskLens and click Download under the Windows tab',
+  unix: 'cd agent && make && ./build/disklens-agent',
+  win: 'Expand-Archive -LiteralPath .\\disklens-agent.zip -DestinationPath .\\DiskLensAgent; .\\DiskLensAgent\\disklens-agent.exe',
 };
 
 const PAIRING_STEPS = [
   'Download Agent',
   'Enter pairing code',
-  'Approve on your computer',
+  'Check connection',
 ];
 
-export default function LocalAgentPage({ agents, activeDevices, backendStatus, onRefresh }) {
+export default function LocalAgentPage({ onNavigate, agents, activeDevices, backendStatus, onRefresh }) {
   const [pairStep, setPairStep] = useState(1);
   const [installOs, setInstallOs] = useState('win');
   const [copiedCmd, setCopiedCmd] = useState('');
@@ -35,13 +35,18 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
 
   // Auto-poll backend while on Step 2; only advance when a NEW device is registered
   useEffect(() => {
-    if (pairStep !== 2) return;
-    const poll = setInterval(() => {
-      onRefresh();
+    if (pairStep !== 2 || !pairingCodeObj) return;
+    let busy = false;
+    const poll = setInterval(async () => {
+      if (busy || document.hidden || performance.now() >= pairingCodeObj.deadline) return;
+      busy = true;
+      try { await onRefresh(); }
+      catch { setPairingErr('Could not check the agent. Retrying…'); }
+      finally { busy = false; }
     }, 5000);
     return () => clearInterval(poll);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pairStep]);
+  }, [pairStep, pairingCodeObj]);
 
   useEffect(() => {
     if (
@@ -50,9 +55,27 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
       deviceCountAtCode !== null &&
       activeDevices.length > deviceCountAtCode
     ) {
+      setPairingCodeObj(null);
       setPairStep(3);
     }
   }, [activeDevices.length, pairStep, pairingCodeObj, deviceCountAtCode]);
+
+  const [checking, setChecking] = useState(false);
+  async function refreshStatus() {
+    if (checking) return;
+    setChecking(true);
+    setPairingErr('');
+    try {
+      await onRefresh();
+      if (activeDevices.length > 0) {
+        setPairStep(3);
+      } else {
+        setPairingErr('No agent connected yet. Enter the pairing code in the DiskLens Agent on your computer and try again.');
+      }
+    }
+    catch { setPairingErr('Connection check failed. Retry shortly.'); }
+    finally { setChecking(false); }
+  }
 
   async function handleProtectedDownload() {
     setDownloading(true);
@@ -60,7 +83,7 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
       const { data } = await supabase.auth.getSession();
       const token = data?.session?.access_token;
       if (!token) {
-        alert('Please sign in first to download the DiskLens Agent.');
+        setPairingErr('Sign in to download the agent.');
         return;
       }
       const res = await fetch('/api/agents/download', {
@@ -79,16 +102,16 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
       // Automatically generate pairing code and move to Step 2
       await handleGeneratePairingCode();
     } catch (err) {
-      alert(err.message || 'Download failed');
+      setPairingErr(err.message || 'Download failed. Please retry.');
     } finally {
       setDownloading(false);
     }
   }
 
   useEffect(() => {
-    if (!pairingCodeObj?.expiresAt) return;
+    if (!pairingCodeObj?.deadline) return;
     const tick = () => {
-      const diff = Math.max(0, Math.floor((new Date(pairingCodeObj.expiresAt).getTime() - Date.now()) / 1000));
+      const diff = Math.max(0, Math.ceil((pairingCodeObj.deadline - performance.now()) / 1000));
       setPairingSecsLeft(diff);
     };
     tick();
@@ -100,9 +123,11 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
     setPairingLoading(true);
     setPairingErr('');
     try {
+      // Measure the five-minute lifetime locally to tolerate clock skew with Supabase.
+      const deadline = performance.now() + 300_000;
       const res = await api.createPairingCode();
       setDeviceCountAtCode(activeDevices.length);
-      setPairingCodeObj(res);
+      setPairingCodeObj({ ...res, deadline });
       setPairStep(2);
     } catch (err) {
       setPairingErr(err.message || 'Failed to generate pairing code from backend.');
@@ -111,12 +136,14 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
     }
   }
 
-  function handleCopyCmd(key) {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(INSTALL_CMDS[key]);
+  async function handleCopyCmd(key) {
+    try {
+      await navigator.clipboard.writeText(INSTALL_CMDS[key]);
+      setCopiedCmd(key);
+      setTimeout(() => setCopiedCmd(''), 1500);
+    } catch {
+      setPairingErr('Clipboard unavailable. Select the command to copy it manually.');
     }
-    setCopiedCmd(key);
-    setTimeout(() => setCopiedCmd(''), 1500);
   }
 
   async function handleCopyPairingCode() {
@@ -146,6 +173,7 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
         </div>
       </header>
 
+      {backendStatus === 'offline' && <p role="alert">The API was unavailable at startup. Check your connection before pairing.</p>}
       <ol className="dl-steps">
         {PAIRING_STEPS.map((label, idx) => {
           const n = idx + 1;
@@ -155,8 +183,10 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
             <li
               key={label}
               className={`dl-step${isCur ? ' active' : ''}${isDone ? ' done' : ''}`}
-              onClick={() => setPairStep(n)}
             >
+              <button type="button" className="dl-step-link" aria-current={isCur ? 'step' : undefined}
+                disabled={isCur || n > pairStep || (n === 2 && !pairingCodeObj)}
+                onClick={() => setPairStep(n)}>
               {isDone ? (
                 <span
                   style={{
@@ -179,7 +209,7 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
                     height: 28,
                     borderRadius: '50%',
                     background: 'var(--dl-surface)',
-                    border: `2px solid ${isCur ? '#F97316' : '#94A3B8'}`,
+                    border: `2px solid ${isCur ? 'var(--focus)' : '#94A3B8'}`,
                     color: isCur ? '#F97316' : 'var(--dl-text-secondary)',
                     fontSize: 13,
                     fontWeight: 700,
@@ -193,12 +223,14 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
                 </span>
               )}
               <span>{label}</span>
+              </button>
             </li>
           );
         })}
       </ol>
 
       <section className="dl-card">
+          {pairStep === 1 && pairingErr && <p role="alert">{pairingErr}</p>}
           {pairStep === 1 && (
             <>
               <h2>1. Install and start Agent</h2>
@@ -206,7 +238,7 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
                 Choose your platform to install the DiskLens Agent, or copy the terminal command.
               </p>
 
-              <div className="dl-seg" role="radiogroup" aria-label="Install method">
+              <div className="dl-seg" role="group" aria-label="Install method">
                 {[
                   ['unix', 'Linux'],
                   ['win', 'Windows'],
@@ -216,7 +248,7 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
                     key={val}
                     type="button"
                     className={`dl-seg-btn${installOs === val ? ' active' : ''}`}
-                    onClick={() => setInstallOs(val)}
+                    aria-pressed={installOs === val} onClick={() => setInstallOs(val)}
                   >
                     {label}
                   </button>
@@ -226,8 +258,8 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
               {installOs === 'cli' ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {[
-                    ['win', 'Windows'],
-                    ['unix', 'Linux'],
+                    ['win', 'Windows · PowerShell in the folder containing the downloaded ZIP'],
+                    ['unix', 'Linux · from the project root with build tools installed'],
                   ].map(([k, lbl]) => (
                     <div key={k} className="dl-dup-box" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                       <div style={{ minWidth: 0, flex: 1 }}>
@@ -253,19 +285,19 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
                         DiskLens Agent for Windows
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--dl-text-secondary)', marginTop: 2 }}>
-                        disklens-agent.zip · 6.2 MB
+                        Extract the ZIP, then run disklens-agent.exe
                       </div>
                     </div>
                   </div>
                   <button
                     type="button"
-                    disabled={downloading}
+                    disabled={downloading || pairingLoading}
                     onClick={handleProtectedDownload}
                     className="dl-b1"
                     style={{ minHeight: 42, padding: '0 18px', fontSize: 14 }}
                   >
                     <DownloadIcon />
-                    <span>{downloading ? 'Downloading...' : 'Download'}</span>
+                    <span>{downloading ? pairingLoading ? 'Preparing code…' : 'Downloading…' : 'Download'}</span>
                   </button>
                 </div>
               ) : (
@@ -291,6 +323,12 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
             </>
           )}
 
+          {pairStep === 1 && (
+            <button type="button" className="dl-b2" disabled={downloading || pairingLoading} onClick={handleGeneratePairingCode}>
+              {pairingLoading ? 'Preparing pairing code…' : 'Already installed? Get pairing code'}
+            </button>
+          )}
+
           {pairStep === 2 && (
             <>
               <h2>2. Enter pairing code</h2>
@@ -300,7 +338,7 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
 
               {pairingCodeObj?.code ? (
                 <>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} role="img" aria-label="One-time pairing code">
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} className="dl-pair-code" role="group" aria-label="One-time pairing code">
                     {pairingDigits.map((d, i) => (
                       <span key={`${d}-${i}`} className="dl-code-digit">{d}</span>
                     ))}
@@ -310,15 +348,15 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
                       aria-label={copiedCode ? 'Code copied' : 'Copy pairing code'}
                       title={copiedCode ? 'Copied' : 'Copy code'}
                       style={{ minHeight: 42, padding: '0 12px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                      onClick={handleCopyPairingCode}
+                      disabled={!pairingSecsLeft} onClick={handleCopyPairingCode}
                     >
                       {copiedCode ? <CheckIcon size={16} stroke="currentColor" /> : <CopyIcon size={16} />}
                     </button>
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, color: '#F97316' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600, color: 'var(--focus)' }}>
                       <HistoryIcon size={18} />
-                      {pairingSecsLeft > 0 ? `Expires in ${formatTimer(pairingSecsLeft)}` : 'Expired'}
+                      {pairingSecsLeft > 0 ? `Expires in ${formatTimer(pairingSecsLeft)}` : 'Expired. Generate another code.'}
                     </span>
                     <button type="button" className="dl-b2" style={{ minHeight: 42, fontSize: 14 }} disabled={pairingLoading} onClick={handleGeneratePairingCode}>
                       {pairingLoading ? 'Generating...' : 'Generate a new code'}
@@ -336,39 +374,42 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
                 </div>
               )}
 
+              <progress className="dl-expiry" max="300" value={pairingSecsLeft} aria-label="Pairing time remaining" />
               {pairingErr && (
-                <div role="alert" style={{ fontSize: 13, fontWeight: 600, color: '#DC2626' }}>
+                <div role="alert" style={{ fontSize: 13, fontWeight: 600, color: 'var(--danger)' }}>
                   {pairingErr}
                 </div>
               )}
               <div style={{ display: 'flex', gap: 12, paddingTop: 12, borderTop: '1px solid var(--dl-border)' }}>
                 <button type="button" className="dl-b2" onClick={() => setPairStep(1)}>Back</button>
-                <button type="button" className="dl-b1" onClick={() => setPairStep(3)}>Next step</button>
+                <button type="button" className="dl-b1" disabled={checking} onClick={refreshStatus}>{checking ? 'Checking…' : 'Check connection'}</button>
               </div>
             </>
           )}
 
           {pairStep === 3 && (
             <>
-              <h2>3. Approve on your computer</h2>
+              <h2>3. Check connection</h2>
+              {pairingErr && <p role="alert">{pairingErr}</p>}
               <p className="dl-card-sub" style={{ fontSize: 14 }}>
-                Confirm the pairing prompt in the DiskLens Agent running on your computer. Once approved, refresh below to see your paired device.
+                Your device is paired. Keep the agent running while you scan.
               </p>
               <div className="dl-dup-box" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <span className="dl-dot" style={{ background: activeDevices.length > 0 ? '#22C55E' : '#EA580C' }} />
                   <span style={{ fontSize: 14, fontWeight: 600 }}>
                     {activeDevices.length > 0
-                      ? `${activeDevices.length} device(s) paired with your account`
-                      : 'Waiting for local approval...'}
+                      ? `${activeDevices.length} ${activeDevices.length === 1 ? 'device' : 'devices'} paired with your account`
+                      : 'Waiting for the agent to connect...'}
                   </span>
                 </div>
-                <button type="button" className="dl-b1" style={{ minHeight: 40, padding: '0 18px', fontSize: 13 }} onClick={onRefresh}>
+                <button type="button" className="dl-b1" style={{ minHeight: 40, padding: '0 18px', fontSize: 13 }} disabled={checking} onClick={refreshStatus}>
                   Refresh status
                 </button>
               </div>
-              <div style={{ display: 'flex', gap: 12 }}>
-                <button type="button" className="dl-b2" onClick={() => setPairStep(2)}>Back</button>
+              <div className="dl-acts">
+                <button type="button" className="dl-b2" onClick={() => setPairStep(1)}>Pair another device</button>
+                <button type="button" className="dl-b1" onClick={() => onNavigate('scans')}>Start a scan</button>
               </div>
             </>
           )}
@@ -380,7 +421,7 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
           <div className="dl-empty">No agents paired with this account yet.</div>
         ) : (
           <div className="dl-tbw">
-            <table className="dl-tb">
+            <table className="dl-tb dl-devices">
               <thead>
                 <tr>
                   <th scope="col">Device</th>
@@ -393,11 +434,11 @@ export default function LocalAgentPage({ agents, activeDevices, backendStatus, o
               <tbody>
                 {agents.map((d) => (
                   <tr key={d.id}>
-                    <td>{d.deviceName || d.device_name}</td>
-                    <td>{d.osName || d.os_name}</td>
-                    <td>{d.agentVersion || d.agent_version}</td>
-                    <td>{formatRelativeTime(d.lastSeenAt || d.last_seen_at) || '-'}</td>
-                    <td>
+                    <td data-label="Device">{d.deviceName || d.device_name}</td>
+                    <td data-label="OS">{d.osName || d.os_name}</td>
+                    <td data-label="Version">{d.agentVersion || d.agent_version}</td>
+                    <td data-label="Last seen">{formatRelativeTime(d.lastSeenAt || d.last_seen_at) || '-'}</td>
+                    <td data-label="Status">
                       <span className={`dl-chip${d.status === 'online' ? '' : ' neutral'}`}>{d.status}</span>
                     </td>
                   </tr>

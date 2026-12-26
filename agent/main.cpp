@@ -74,7 +74,7 @@ int main(int argc, char* argv[]) {
                 nextCheck = now + healthGap;
             }
             if (state::isRegistered() && now >= nextJobPoll) {
-                jobs::startJob();
+                // The authenticated job worker owns scan polling and upload offsets.
                 trash::pollAndHandleTrashRequest();
                 nextJobPoll = now + jobPollGap;
             }

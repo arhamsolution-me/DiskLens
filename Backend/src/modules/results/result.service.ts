@@ -1,3 +1,4 @@
+import { copyBatch, finalizeDuplicates } from './bulk.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   FATAL_ERROR_TYPES,
@@ -67,13 +68,35 @@ export interface ResultsSupabaseTableBuilder {
 }
 
 export interface ResultsSupabaseClient {
+  finalize?(job: string, expected?: number): Promise<void>;
+  saveBatch?(jobId: string, files: ResultsReportInput['files']): Promise<number | null>;
   from(table: string): ResultsSupabaseTableBuilder;
 }
 
 export function createSupabaseResultsClient(
   client: SupabaseClient,
 ): ResultsSupabaseClient {
+  let retryAfter = 0;
   return {
+    finalize: finalizeDuplicates,
+    async saveBatch(jobId, files) {
+      const copied = await copyBatch(jobId, files);
+      if (copied !== null) return copied;
+      if (Date.now() < retryAfter) return null;
+      const { data, error } = await client.rpc('save_scan_batch', {
+        p_job: jobId, p_files: files,
+      });
+      // Older installations can continue uploading before migration 007.
+      if (error?.code === 'PGRST202') {
+        retryAfter = Date.now() + 60000;
+        return null;
+      }
+      if (error || typeof data !== 'number') {
+        console.error('save_scan_batch failed', error?.code);
+        throw new ResultServiceError(500, 'DATABASE_ERROR', 'Failed to save scan results');
+      }
+      return data;
+    },
     from(table: string): ResultsSupabaseTableBuilder {
       return client.from(table) as unknown as ResultsSupabaseTableBuilder;
     },
@@ -90,6 +113,13 @@ const ALLOWED_STATUS_TRANSITIONS: Record<JobStatus, readonly JobStatus[]> = {
 };
 
 const TERMINAL_STATUSES = new Set<JobStatus>(['completed', 'failed', 'cancelled']);
+
+// The legacy REST fallback writes through PostgREST, where each upsert is a
+// single statement. Keep statements small, and split further when the database
+// cancels one with SQLSTATE 57014 (statement timeout) on a large batch.
+const REST_UPSERT_CHUNK_SIZE = 1000;
+const REST_UPSERT_MIN_CHUNK_SIZE = 50;
+const STATEMENT_TIMEOUT_CODE = '57014';
 
 function isControlChar(code: number): boolean {
   return (code >= 0x00 && code <= 0x1f) || code === 0x7f;
@@ -296,6 +326,11 @@ export class ResultService {
     const requestedStatus = mapAgentStatusToJobStatus(input.status);
     const nextStatus: JobStatus = requestedStatus ?? (job.status === 'claimed' ? 'running' : job.status);
 
+    if ((requestedStatus === 'completed' && ['claimed', 'running'].includes(job.status)) ||
+        (requestedStatus === 'cancelled' && job.status !== 'completed' && job.status !== 'failed')) {
+      await this.db.finalize?.(jobId, input.filesScanned);
+    }
+
     // Idempotent retry of the same terminal state, or graceful cancel acknowledgement while agent uploads partial results
     if (TERMINAL_STATUSES.has(job.status)) {
       if (job.status === 'cancelled') {
@@ -455,28 +490,47 @@ export class ResultService {
     }
     const batchFiles = [...dedupedByPath.values()];
 
+    const saved = await this.db.saveBatch?.(jobId, batchFiles);
+    if (saved != null) {
+      return { jobId, accepted: batchFiles.length, duplicateGroupsFound: saved };
+    }
+
     // Collect distinct hashes in this batch to also match duplicates across previously uploaded batches
     const batchHashes = [
       ...new Set(batchFiles.map((file) => file.hash).filter((h): h is string => h !== null)),
     ];
 
     const existingRowsByPath = new Map<string, DuplicateSourceRow>();
+    // A fresh job cannot have cross-batch matches. Probe once instead of
+    // issuing dozens of empty hash queries. Retries still see prior writes.
+    if (batchHashes.length > 90) {
+      const prior = await this.db.from('scan_results')
+        .select('id').eq('job_id', jobId).range(0, 0);
+      if (!prior.error && Array.isArray(prior.data) && !prior.data.length) batchHashes.length = 0;
+    }
     if (batchHashes.length > 0) {
-      const existingResult = await this.db
-        .from('scan_results')
-        .select('path, size_bytes, sha256')
-        .eq('job_id', jobId)
-        .in('sha256', batchHashes);
-
-      if (existingResult.error) {
-        throw new ResultServiceError(500, 'DATABASE_ERROR', 'Failed to check existing result hashes');
+      const HASH_CHUNK_SIZE = 90;
+      const hashChunks: string[][] = [];
+      for (let i = 0; i < batchHashes.length; i += HASH_CHUNK_SIZE) {
+        hashChunks.push(batchHashes.slice(i, i + HASH_CHUNK_SIZE));
       }
-
-      const existingRows = Array.isArray(existingResult.data)
-        ? (existingResult.data as DuplicateSourceRow[])
-        : [];
-      for (const row of existingRows) {
-        existingRowsByPath.set(row.path, row);
+      // Keep encoded URLs below 8 KiB and bound concurrent database requests.
+      for (let i = 0; i < hashChunks.length; i += 8) {
+        await Promise.all(hashChunks.slice(i, i + 8).map(async (hashChunk) => {
+          for (let start = 0; ; start += 1000) {
+            const result = await this.db.from('scan_results')
+              .select('path, size_bytes, sha256')
+              .eq('job_id', jobId)
+              .in('sha256', hashChunk)
+              .order('path', { ascending: true })
+              .range(start, start + 999);
+            if (result.error || !Array.isArray(result.data)) {
+              throw new ResultServiceError(500, 'DATABASE_ERROR', 'Failed to check existing result hashes');
+            }
+            for (const row of result.data as DuplicateSourceRow[]) existingRowsByPath.set(row.path, row);
+            if (result.data.length < 1000) break;
+          }
+        }));
       }
     }
 
@@ -509,31 +563,40 @@ export class ResultService {
       };
     });
 
-    const upsertResult = await this.db
-      .from('scan_results')
-      .upsert(rowsToUpsert, { onConflict: 'job_id,path' });
+    const upsertRows: (rows: typeof rowsToUpsert) => Promise<void> = async (rows) => {
+      const upsertResult = await this.db
+        .from('scan_results')
+        .upsert(rows, { onConflict: 'job_id,path' });
+      if (!upsertResult.error) return;
 
-    if (upsertResult.error) {
+      const code = (upsertResult.error as { code?: string }).code;
+      if (code === STATEMENT_TIMEOUT_CODE && rows.length > REST_UPSERT_MIN_CHUNK_SIZE) {
+        const middle = Math.ceil(rows.length / 2);
+        await upsertRows(rows.slice(0, middle));
+        await upsertRows(rows.slice(middle));
+        return;
+      }
+
+      console.error('Result upsert failed', code);
       throw new ResultServiceError(500, 'DATABASE_ERROR', 'Failed to save scan results');
+    };
+
+    for (let i = 0; i < rowsToUpsert.length; i += REST_UPSERT_CHUNK_SIZE) {
+      await upsertRows(rowsToUpsert.slice(i, i + REST_UPSERT_CHUNK_SIZE));
     }
 
     // Update earlier rows in the same duplicate groups if a new batch introduced matching duplicates
     const incomingPathSet = new Set(batchFiles.map((file) => file.path));
-    for (const group of groups) {
-      const earlierPaths = group.paths.filter((path) => !incomingPathSet.has(path));
-      if (earlierPaths.length === 0) continue;
-
-      const patchResult = await this.db
-        .from('scan_results')
-        .update({
-          is_duplicate: true,
-          duplicate_group: group.groupId,
-          duplicate_count: group.count,
-        })
-        .eq('job_id', jobId)
-        .in('path', earlierPaths);
-
-      if (patchResult.error) {
+    const changedGroups = groups.filter(group => group.paths.some(path => !incomingPathSet.has(path)));
+    for (let i = 0; i < changedGroups.length; i += 8) {
+      const results = await Promise.all(changedGroups.slice(i, i + 8).map(group =>
+        this.db.from('scan_results')
+          .update({ is_duplicate: true, duplicate_group: group.groupId, duplicate_count: group.count })
+          .eq('job_id', jobId)
+          .eq('size_bytes', group.sizeBytes)
+          .eq('sha256', group.hash),
+      ));
+      if (results.some(result => result.error)) {
         throw new ResultServiceError(500, 'DATABASE_ERROR', 'Failed to update duplicate groups');
       }
     }
@@ -667,20 +730,21 @@ export class ResultService {
       throw new ResultServiceError(500, 'DATABASE_ERROR', 'Scan result records are invalid');
     }
 
-    // Fetch hashed rows for accurate duplicate group derivation across the entire job
-    const hashedResult = await this.db
-      .from('scan_results')
-      .select('path, size_bytes, sha256')
-      .eq('job_id', jobId)
-      .not('sha256', 'is', null);
-
-    if (hashedResult.error) {
-      throw new ResultServiceError(500, 'DATABASE_ERROR', 'Failed to compute duplicate groups');
+    // Only duplicate rows contribute to groups. Page past the PostgREST row cap.
+    const hashedRows: DuplicateSourceRow[] = [];
+    for (let start = 0; !query.recordsOnly; start += 1000) {
+      const page = await this.db.from('scan_results')
+        .select('path, size_bytes, sha256')
+        .eq('job_id', jobId)
+        .eq('is_duplicate', true)
+        .order('path', { ascending: true })
+        .range(start, start + 999);
+      if (page.error || !Array.isArray(page.data)) {
+        throw new ResultServiceError(500, 'DATABASE_ERROR', 'Failed to compute duplicate groups');
+      }
+      hashedRows.push(...page.data as DuplicateSourceRow[]);
+      if (page.data.length < 1000) break;
     }
-
-    const hashedRows = Array.isArray(hashedResult.data)
-      ? (hashedResult.data as DuplicateSourceRow[])
-      : [];
     const { groups, summary } = deriveDuplicateGroups(hashedRows);
 
     const totalCount = count ?? parsedRecords.data.length;

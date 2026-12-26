@@ -1,3 +1,4 @@
+#include "../reporting/upload_queue.h"
 #include "../common/declarations.cpp"
 
 #include <iostream>
@@ -267,6 +268,7 @@ bool startJob() {
         return false;
     }
 
+    uploads::resume();
     // Prefer local queued job first; poll backend if local queue is empty
     string jobData = getNextJob();
     bool fromBackend = false;

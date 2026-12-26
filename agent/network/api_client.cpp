@@ -1,6 +1,7 @@
 #include "../common/declarations.cpp"
 
 #include <curl/curl.h>
+#include <zlib.h>
 #include <memory>
 #include <mutex>
 
@@ -83,8 +84,25 @@ HttpResponse request(const string& method, const string& endpoint,
 #endif
     }
 
+    string compressed;
+    if (jsonBody && jsonBody->size() >= 4096 && endpoint.find("/results") != string::npos) {
+        z_stream stream{};
+        if (deflateInit2(&stream, 3, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK) {
+            compressed.resize(deflateBound(&stream, jsonBody->size()));
+            stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(jsonBody->data()));
+            stream.avail_in = jsonBody->size();
+            stream.next_out = reinterpret_cast<Bytef*>(compressed.data());
+            stream.avail_out = compressed.size();
+            if (deflate(&stream, Z_FINISH) == Z_STREAM_END && stream.total_out < jsonBody->size()) {
+                compressed.resize(stream.total_out);
+                jsonBody = &compressed;
+            }
+            deflateEnd(&stream);
+        }
+    }
     curl_slist* list = curl_slist_append(nullptr, "Accept: application/json");
     if (jsonBody) list = curl_slist_append(list, "Content-Type: application/json");
+    if (jsonBody == &compressed) list = curl_slist_append(list, "Content-Encoding: gzip");
     if (!token.empty())
         list = curl_slist_append(list, ("Authorization: Bearer " + token).c_str());
     unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
@@ -95,7 +113,7 @@ HttpResponse request(const string& method, const string& endpoint,
     curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, writeBody);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &response.body);
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 30L);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, endpoint.find("/results") != string::npos ? 120L : 30L);
     curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
 
     if (jsonBody) {

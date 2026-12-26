@@ -41,6 +41,8 @@
   --dl-radius-table: 14px;
   --dl-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   --dl-login-bg: #0F172A;
+  --dl-folder-0: #0F172A;
+  --dl-folder-2: #334155;
   color-scheme: light;
 }
 
@@ -83,6 +85,8 @@
   --dl-nav-hover: rgba(255, 255, 255, 0.06);
   --dl-shadow: none;
   --dl-login-bg: #070C17;
+  --dl-folder-0: #E2E8F0;
+  --dl-folder-2: #64748B;
   color-scheme: dark;
 }
 
@@ -92,9 +96,6 @@
   box-sizing: border-box;
 }
 
-html {
-  zoom: 0.85;
-}
 
 html,
 body,
@@ -129,17 +130,22 @@ a:hover {
 }
 
 a:focus-visible,
-button:focus-visible,
-input:focus-visible,
-select:focus-visible {
+button:focus-visible {
   outline: 3px solid var(--dl-accent-dark);
   outline-offset: 2px;
+}
+
+input:focus-visible,
+select:focus-visible {
+  outline: none !important;
+  border-color: var(--dl-accent-dark);
+  box-shadow: inset 0 0 0 1px var(--dl-accent-dark) !important;
 }
 
 /* Shell Layout */
 .dl-shell {
   display: flex;
-  min-height: 117.65vh;
+  min-height: 100dvh;
   background: var(--dl-bg);
   color: var(--dl-text);
 }
@@ -157,14 +163,17 @@ select:focus-visible {
   position: fixed;
   top: 0;
   bottom: 0;
-  left: -264px;
+  left: 0;
+  transform: translateX(-105%);
+  visibility: hidden;
   z-index: 50;
-  transition: left 0.2s ease;
+  transition: transform var(--slide);
   overflow-y: auto;
 }
 
 .dl-sidebar.open {
-  left: 0;
+  transform: none;
+  visibility: visible;
 }
 
 .dl-sidebar-overlay {
@@ -345,6 +354,19 @@ select:focus-visible {
   color: var(--dl-text-tertiary);
 }
 
+.dl-card .dl-srch {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
+  height: 44px;
+  min-height: 44px;
+}
+
+.dl-srch:focus-within {
+  border-color: #F97316;
+  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.14);
+}
+
 .dl-srch input {
   flex: 1;
   min-width: 0;
@@ -353,6 +375,13 @@ select:focus-visible {
   font-size: 15px;
   color: var(--dl-text);
   outline: none;
+}
+
+.dl-srch input:focus,
+.dl-srch input:focus-visible {
+  outline: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
 }
 
 .dl-srch input::placeholder {
@@ -1164,9 +1193,11 @@ select:focus-visible {
 @media (min-width: 900px) {
   .dl-sidebar {
     position: sticky;
+    transform: none;
+    visibility: visible;
     top: 0;
     left: 0;
-    height: 117.65vh;
+    height: 100dvh;
   }
   .dl-menu-btn {
     display: none;

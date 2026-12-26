@@ -26,7 +26,7 @@ export async function apiRequest(path, options = {}) {
   }
   const contentType = res.headers.get('content-type') || '';
   const text = await res.text();
-  let json = null;
+  let json;
   if (contentType.includes('application/json')) {
     try {
       json = text ? JSON.parse(text) : null;
@@ -98,6 +98,7 @@ export const api = {
     if (params.page) qs.set('page', String(params.page));
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.duplicatesOnly) qs.set('duplicatesOnly', 'true');
+    if (params.recordsOnly) qs.set('recordsOnly', 'true');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiRequest(`/api/jobs/${encodeURIComponent(jobId)}/results${suffix}`);
   },
@@ -118,7 +119,7 @@ export const api = {
     const firstData = await api.getJobResults(jobId, { page: 1, limit: pageSize });
     const firstBatch = Array.isArray(firstData?.results) ? firstData.results : [];
     const total = Number(firstData?.total ?? firstBatch.length) || 0;
-    const totalPages = Math.min(50, Math.ceil(total / pageSize));
+    const totalPages = Math.ceil(total / pageSize);
 
     const allResults = [...firstBatch];
     if (totalPages > 1 && firstBatch.length === pageSize) {
@@ -130,7 +131,7 @@ export const api = {
       for (let i = 0; i < remainingPages.length; i += 5) {
         const chunk = remainingPages.slice(i, i + 5);
         const responses = await Promise.all(
-          chunk.map((p) => api.getJobResults(jobId, { page: p, limit: pageSize })),
+          chunk.map((p) => api.getJobResults(jobId, { page: p, limit: pageSize, recordsOnly: true })),
         );
         for (const res of responses) {
           if (Array.isArray(res?.results)) {

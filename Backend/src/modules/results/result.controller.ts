@@ -1,3 +1,5 @@
+import { trackUpload } from './upload-progress.ts';
+import { orderedFallback } from './bulk.ts';
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import {
@@ -36,8 +38,10 @@ export class ResultController {
       const { jobId } = jobIdParamSchema.parse(req.params);
       const input = progressReportSchema.parse(req.body);
       const result = await this.resultService.reportProgress(deviceId, jobId, input);
+      trackUpload(jobId, input);
       res.status(200).json(result);
     } catch (err) {
+      console.error('[reportProgress] failed:', err instanceof Error ? err.message : err);
       this.handleError(err, res, next);
     }
   };
@@ -61,9 +65,10 @@ export class ResultController {
 
       const { jobId } = jobIdParamSchema.parse(req.params);
       const input = resultsReportSchema.parse(req.body);
-      const result = await this.resultService.reportResults(deviceId, jobId, input);
+      const result = await orderedFallback(jobId, () => this.resultService.reportResults(deviceId, jobId, input));
       res.status(200).json(result);
     } catch (err) {
+      console.error('[reportResults] failed:', err instanceof Error ? err.message : err);
       this.handleError(err, res, next);
     }
   };
@@ -90,6 +95,7 @@ export class ResultController {
       const result = await this.resultService.reportError(deviceId, jobId, input);
       res.status(200).json(result);
     } catch (err) {
+      console.error('[reportError] failed:', err instanceof Error ? err.message : err);
       this.handleError(err, res, next);
     }
   };
@@ -116,6 +122,7 @@ export class ResultController {
       const result = await this.resultService.getJobResults(userId, jobId, query);
       res.status(200).json(result);
     } catch (err) {
+      console.error('[getJobResults] failed:', err instanceof Error ? err.message : err);
       this.handleError(err, res, next);
     }
   };
