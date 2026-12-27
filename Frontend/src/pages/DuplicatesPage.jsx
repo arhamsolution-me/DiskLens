@@ -1,9 +1,9 @@
 import { Dialog } from '../components/Feedback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
-import { formatBytes } from '../lib/diskStats';
+import { formatBytes, formatDate } from '../lib/diskStats';
 
-export default function DuplicatesPage({ onNavigate, error, jobId, duplicateGroups, reclaimableBytes, onRefresh }) {
+export default function DuplicatesPage({ onNavigate, error, jobId, jobs = [], onSelectJob, duplicateGroups, reclaimableBytes, onRefresh }) {
   const [review, setReview] = useState(false);
   const [movedBytes, setMovedBytes] = useState(0);
   const [trashSelection, setTrashSelection] = useState({});
@@ -213,6 +213,22 @@ export default function DuplicatesPage({ onNavigate, error, jobId, duplicateGrou
           <p>Identical files found in your latest scan. Select copies to remove. The last copy in each group is protected.</p>
         </div>
         <div className="dl-acts">
+          {jobs.length > 1 && onSelectJob && (
+            <select
+              className="dl-select"
+              aria-label="Select scan to view duplicates"
+              value={jobId || ''}
+              onChange={(e) => onSelectJob(e.target.value)}
+              style={{ maxWidth: 260 }}
+            >
+              {jobs.map((j, idx) => (
+                <option key={j.id} value={j.id}>
+                  {idx === 0 ? 'Latest · ' : ''}
+                  {formatDate(j.completed_at || j.created_at)} · {j.target_path || j.targetPath || j.scan_mode}
+                </option>
+              ))}
+            </select>
+          )}
           {duplicateGroups.length > 0 && <button
             type="button"
             className="dl-b1"

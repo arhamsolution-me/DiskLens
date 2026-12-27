@@ -70,7 +70,36 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
   const [initialScanMode, setInitialScanMode] = useState('quick_scan');
 
   // Shared real data (scoped to the authenticated user via JWT)
-  const [jobs, setJobs] = useState([]);
+  const [preview] = useState(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('dl:overview'));
+      if (user.id && saved?.owner === user.id && saved.job?.id) return saved;
+    } catch { /* Storage is optional. */ }
+    return null;
+  });
+  const [jobs, setJobs] = useState(preview ? [preview.job] : []);
+  const [pending, setPending] = useState(Boolean(preview));
+  const [detailError, setDetailError] = useState('');
+  const request = useRef(0);
+  const selection = useRef('');
+  async function loadDetails(id) {
+    const version = ++request.current;
+    setPending(Boolean(id));
+    setDetailError('');
+    setResults([]);
+    setBackendDupGroups([]);
+    if (!id) return;
+    try {
+      const data = await api.getAllJobResults(id);
+      if (request.current !== version) return;
+      setResults(data?.results || []);
+      setBackendDupGroups(data?.duplicateGroups || []);
+    } catch (error) {
+      if (request.current === version) setDetailError(error.message || 'Could not load scan details.');
+    } finally {
+      if (request.current === version) setPending(false);
+    }
+  }
   const [agents, setAgents] = useState([]);
   const [results, setResults] = useState([]);
   const [backendDupGroups, setBackendDupGroups] = useState([]);
@@ -212,25 +241,12 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
       }
 
       const completed = loadedJobs.filter((j) => j.status === 'completed');
-      const targetJob =
-        (selectedScanId && completed.find((j) => j.id === selectedScanId)) || completed[0];
-      if (selectedScanId && !completed.some((j) => j.id === selectedScanId)) {
+      const targetJob = completed.find(j => j.id === selection.current) || completed[0];
+      if (selection.current !== targetJob?.id) {
+        selection.current = '';
         setSelectedScanId('');
       }
-      if (targetJob?.id) {
-        try {
-          const resData = await api.getAllJobResults(targetJob.id);
-          setResults(Array.isArray(resData?.results) ? resData.results : []);
-          setBackendDupGroups(Array.isArray(resData?.duplicateGroups) ? resData.duplicateGroups : []);
-        } catch (error) {
-          errors.push(error.message || 'Could not load scan results.');
-          setResults([]);
-          setBackendDupGroups([]);
-        }
-      } else {
-        setResults([]);
-        setBackendDupGroups([]);
-      }
+      void loadDetails(targetJob?.id);
 
       const completedIds = new Set(completed.map((j) => j.id));
       const nextAValid = compareA && completedIds.has(compareA);
@@ -259,21 +275,10 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
     }
   }
 
-  async function handleSelectScan(jobId) {
+  function handleSelectScan(jobId) {
+    selection.current = jobId;
     setSelectedScanId(jobId);
-    if (!jobId) {
-      setResults([]);
-      setBackendDupGroups([]);
-      return;
-    }
-    try {
-      const resData = await api.getAllJobResults(jobId);
-      setResults(Array.isArray(resData?.results) ? resData.results : []);
-      setBackendDupGroups(Array.isArray(resData?.duplicateGroups) ? resData.duplicateGroups : []);
-    } catch {
-      setResults([]);
-      setBackendDupGroups([]);
-    }
+    void loadDetails(jobId);
   }
 
   useEffect(() => {
@@ -412,7 +417,9 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
         {['overview','scans'].includes(activeTab) && jobs.filter(j => j.status === 'running' && j.upload)
           .map(j => <UploadProgress key={j.id} upload={j.upload} />)}
         {apiError && <Notice retry={loadDashboardData}>{apiError}</Notice>}
-        {loadingData ? <Skeleton /> : <>
+        {detailError && ['overview', 'duplicates'].includes(activeTab) &&
+          <Notice retry={() => loadDetails(selectedScanId || completedJobs[0]?.id)}>{detailError}</Notice>}
+        {loadingData && !(preview && activeTab === 'overview') ? <Skeleton /> : <>
         {activeTab === 'overview' && (
           <OverviewPage
             jobs={jobs}
@@ -421,7 +428,11 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
             reclaimableBytes={reclaimableBytes}
             selectedJobId={selectedScanId || completedJobs[0]?.id || ''}
             onSelectJob={handleSelectScan}
-            loadingData={loadingData}
+            loadingData={false}
+            pending={pending}
+            detailError={detailError}
+            preview={preview}
+            owner={user.id}
             hasAgent={activeDevices.length > 0}
             error={apiError}
             onNavigate={navigateTo}
@@ -442,9 +453,12 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
           />
         )}
 
-        {activeTab === 'duplicates' && (
-          <DuplicatesPage key={completedJobs[0]?.id} onNavigate={navigateTo} error={apiError}
-            jobId={completedJobs[0]?.id || ''}
+        {activeTab === 'duplicates' && pending && <p role="status">Loading duplicate groups…</p>}
+        {activeTab === 'duplicates' && !pending && !detailError && (
+          <DuplicatesPage key={selectedScanId || completedJobs[0]?.id} onNavigate={navigateTo} error={apiError}
+            jobId={selectedScanId || completedJobs[0]?.id || ''}
+            jobs={completedJobs}
+            onSelectJob={handleSelectScan}
             duplicateGroups={duplicateGroups}
             reclaimableBytes={reclaimableBytes}
             onRefresh={loadDashboardData}
