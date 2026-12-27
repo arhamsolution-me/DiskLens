@@ -337,13 +337,13 @@ CREATE TABLE IF NOT EXISTS public.job_events (
 CREATE INDEX IF NOT EXISTS idx_scan_results_job_created
   ON public.scan_results (job_id, created_at ASC);
 
-CREATE INDEX IF NOT EXISTS idx_scan_results_job_size_sha256
-  ON public.scan_results (job_id, size_bytes, sha256)
-  WHERE sha256 IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_scan_results_job_duplicates
-  ON public.scan_results (job_id, duplicate_group)
-  WHERE is_duplicate = true;
+CREATE INDEX IF NOT EXISTS idx_scan_results_sha_lookup
+  ON public.scan_results (sha256) WHERE sha256 IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_scan_results_duplicate_jobs
+  ON public.scan_results (job_id) WHERE is_duplicate;
+DROP INDEX IF EXISTS public.idx_scan_results_job_hash_size;
+DROP INDEX IF EXISTS public.idx_scan_results_job_size_sha256;
+DROP INDEX IF EXISTS public.idx_scan_results_job_duplicates;
 
 CREATE INDEX IF NOT EXISTS idx_job_events_job_created
   ON public.job_events (job_id, created_at DESC);

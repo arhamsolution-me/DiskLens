@@ -2,8 +2,11 @@ import { Dialog } from '../components/Feedback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { formatBytes, formatDate } from '../lib/diskStats';
+import { groupTrashFailures } from '../lib/trashMessages';
 
 export default function DuplicatesPage({ onNavigate, error, jobId, jobs = [], onSelectJob, duplicateGroups, reclaimableBytes, onRefresh }) {
+  const PAGE_SIZE = 50;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [review, setReview] = useState(false);
   const [movedBytes, setMovedBytes] = useState(0);
   const [trashSelection, setTrashSelection] = useState({});
@@ -23,6 +26,16 @@ export default function DuplicatesPage({ onNavigate, error, jobId, jobs = [], on
       }
       return { ...prev, [groupId]: Array.from(current) };
     });
+  }
+
+  function selectAllExtras() {
+    const next = {};
+    for (const g of duplicateGroups) {
+      if (g.paths.length > 1) {
+        next[g.id] = g.paths.slice(1);
+      }
+    }
+    setTrashSelection(next);
   }
 
   const selectedPaths = useMemo(() => {
@@ -143,7 +156,9 @@ export default function DuplicatesPage({ onNavigate, error, jobId, jobs = [], on
         } else {
           setStatusMsg({
             type: 'error',
-            text: failed[0]?.reason || 'Could not move selected files to Recycle Bin / Trash.',
+            text: failed.length
+              ? `No files were moved. ${failed.length} ${failed.length === 1 ? 'file' : 'files'} could not be removed.`
+              : 'No files were moved. Run a new scan and try again.',
           });
         }
       } catch {
@@ -186,6 +201,7 @@ export default function DuplicatesPage({ onNavigate, error, jobId, jobs = [], on
   }
 
   const busy = submitting || Boolean(pendingRequestId);
+  const failedGroups = useMemo(() => groupTrashFailures(failedDetails), [failedDetails]);
 
   const bannerStyle =
     statusMsg.type === 'error'
@@ -202,10 +218,23 @@ export default function DuplicatesPage({ onNavigate, error, jobId, jobs = [], on
         close={() => setReview(false)} confirm={handleMoveToTrash}>
         <p>{selectedPaths.length} selected · {formatBytes(trashTotals.bytes)}. The agent will move these copies to your device’s Trash.</p>
         <strong>Move to Trash</strong>
-        <ul>{selectedPaths.map(path => <li key={path}>{path}</li>)}</ul>
+        <ul>
+          {selectedPaths.slice(0, 50).map(path => <li key={path}>{path}</li>)}
+          {selectedPaths.length > 50 && <li style={{ opacity: 0.7 }}>…and {selectedPaths.length - 50} more files</li>}
+        </ul>
         <strong>Keep on this device</strong>
-        <ul>{duplicateGroups.filter(g => trashSelection[g.id]?.length).flatMap(g =>
-          g.paths.filter(path => !selectedPaths.includes(path)).map(path => <li key={path}>{path}</li>))}</ul>
+        {(() => {
+          const selectedSet = new Set(selectedPaths);
+          const kept = duplicateGroups
+            .filter(g => trashSelection[g.id]?.length)
+            .flatMap(g => g.paths.filter(path => !selectedSet.has(path)));
+          return (
+            <ul>
+              {kept.slice(0, 50).map(path => <li key={path}>{path}</li>)}
+              {kept.length > 50 && <li style={{ opacity: 0.7 }}>…and {kept.length - 50} more protected copies</li>}
+            </ul>
+          );
+        })()}
       </Dialog>}
       <header className="dl-ph">
         <div>
@@ -228,6 +257,16 @@ export default function DuplicatesPage({ onNavigate, error, jobId, jobs = [], on
                 </option>
               ))}
             </select>
+          )}
+          {duplicateGroups.length > 0 && (
+            <button
+              type="button"
+              className="dl-b2"
+              disabled={busy}
+              onClick={trashTotals.count > 0 ? () => setTrashSelection({}) : selectAllExtras}
+            >
+              {trashTotals.count > 0 ? 'Clear selection' : 'Select all extras'}
+            </button>
           )}
           {duplicateGroups.length > 0 && <button
             type="button"
@@ -280,14 +319,21 @@ export default function DuplicatesPage({ onNavigate, error, jobId, jobs = [], on
           }}
         >
           <div>{statusMsg.text} {movedBytes > 0 && <strong>{formatBytes(movedBytes)} moved.</strong>}</div>
-          {failedDetails.length > 0 && (
-            <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontWeight: 500 }}>
-              {failedDetails.map((f) => (
-                <li key={f.path} style={{ overflowWrap: 'anywhere' }}>
-                  <code>{f.path}</code>: {f.reason}
-                </li>
+          {failedGroups.length > 0 && (
+            <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8, fontWeight: 500 }}>
+              {failedGroups.map((group) => (
+                <div key={group.reason}>
+                  <div>{group.reason}</div>
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                    {group.paths.map((path, index) => (
+                      <li key={`${path}-${index}`} style={{ overflowWrap: 'anywhere' }}>
+                        <code>{path}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
         </div>
       )}
@@ -302,7 +348,7 @@ export default function DuplicatesPage({ onNavigate, error, jobId, jobs = [], on
         </section>
       ) : (
         <section className="dl-card" style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
-          {duplicateGroups.map((g, gi) => {
+          {duplicateGroups.slice(0, visibleCount).map((g, gi) => {
             const picked = trashSelection[g.id] || [];
             return (
               <div
@@ -366,6 +412,17 @@ export default function DuplicatesPage({ onNavigate, error, jobId, jobs = [], on
               </div>
             );
           })}
+          {duplicateGroups.length > visibleCount && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, padding: '16px 24px', borderTop: '1px solid var(--dl-border)' }}>
+              <button
+                type="button"
+                className="dl-b2"
+                onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
+              >
+                Show {Math.min(PAGE_SIZE, duplicateGroups.length - visibleCount)} more ({duplicateGroups.length - visibleCount} remaining)
+              </button>
+            </div>
+          )}
         </section>
       )}
     </>

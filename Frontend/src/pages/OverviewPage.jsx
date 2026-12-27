@@ -1,5 +1,5 @@
 import { SearchIcon } from '../components/Icons';
-import { useMemo, useState, useDeferredValue } from 'react';
+import { useEffect, useMemo, useState, useDeferredValue } from 'react';
 import {
   computeFileTypeBreakdown,
   computeFolderBreakdown,
@@ -19,7 +19,8 @@ export default function OverviewPage({
   jobs,
   results,
   duplicateGroups,
-  reclaimableBytes,
+  reclaimableBytes: liveBytes,
+  preview, pending, detailError, owner,
   selectedJobId,
   onSelectJob,
   loadingData,
@@ -46,8 +47,27 @@ export default function OverviewPage({
     Number(latestJob?.files_scanned ?? latestJob?.filesScanned ?? 0) || 0,
   );
 
-  const folderBreakdown = useMemo(() => computeFolderBreakdown(results), [results]);
-  const fileTypeBreakdown = useMemo(() => computeFileTypeBreakdown(results), [results]);
+  const folders = useMemo(() => computeFolderBreakdown(results), [results]);
+  const types = useMemo(() => computeFileTypeBreakdown(results), [results]);
+
+  const cached = (pending || detailError) && preview?.job.id === latestJob?.id ? preview : null;
+  const waiting = (pending || detailError) && !cached;
+  const folderBreakdown = cached?.folders ?? folders;
+  const fileTypeBreakdown = cached?.types ?? types;
+  const reclaimableBytes = cached?.bytes ?? liveBytes;
+  const groupCount = cached?.count ?? duplicateGroups.length;
+  const message = detailError ? 'Details unavailable' : 'Loading details…';
+
+  useEffect(() => {
+    if (!owner || pending || detailError || error || latestJob !== completedJobs[0] || !latestJob) return;
+    const { id, status, created_at, completed_at } = latestJob;
+    const job = { id, status, created_at, completed_at, bytes_scanned: totalBytes, files_scanned: totalFiles };
+    try {
+      sessionStorage.setItem('dl:overview', JSON.stringify({
+        owner, job, folders, types, bytes: liveBytes, count: duplicateGroups.length,
+      }));
+    } catch { /* Keep working when browser storage is unavailable. */ }
+  }, [owner, pending, detailError, error, latestJob, completedJobs, totalBytes, totalFiles, folders, types, liveBytes, duplicateGroups]);
 
   const filteredFiles = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -115,6 +135,9 @@ export default function OverviewPage({
         </div>
       </header>
 
+      {pending && <p className="dl-card-sub" role="status">
+        {cached ? 'Showing saved overview. Refreshing files in the background…' : 'Loading file details in the background…'}
+      </p>}
       {/* Row 1: Disk usage + You can free up */}
       <div className="dl-row-flex">
         <section className="dl-card dl-du-card" aria-labelledby="dl-du-h">
@@ -136,7 +159,7 @@ export default function OverviewPage({
               )}
             </svg>
             <div className="dl-donut-center">
-              <span className="dl-donut-pct">{totalBytes > 0 ? ringPct > 0 && ringPct < 1 ? '<1%' : `${Math.round(ringPct)}%` : '0%'}</span>
+              <span className="dl-donut-pct">{waiting ? '—' : totalBytes > 0 ? ringPct > 0 && ringPct < 1 ? '<1%' : `${Math.round(ringPct)}%` : '0%'}</span>
               <span className="dl-donut-sub">reclaimable</span>
             </div>
           </div>
@@ -180,7 +203,7 @@ export default function OverviewPage({
               </div>
             ) : (
               <p className="dl-card-sub" style={{ fontSize: 13 }}>
-                Folder breakdown will appear after your first completed scan.
+                {waiting ? message : 'Folder breakdown will appear after your first completed scan.'}
               </p>
             )}
           </div>
@@ -202,11 +225,11 @@ export default function OverviewPage({
             <circle cx="110" cy="110" r="108" />
           </svg>
           <h2 id="dl-rc-h">You can free up</h2>
-          <span className="dl-promo-big">{formatBytes(reclaimableBytes)}</span>
+          <span className="dl-promo-big">{waiting ? '—' : formatBytes(reclaimableBytes)}</span>
           <p>
-            {duplicateGroups.length === 0
+            {waiting ? message : groupCount === 0
               ? 'No duplicates found in this scan.'
-              : `${duplicateGroups.length} group${duplicateGroups.length === 1 ? '' : 's'} of identical files. Keep one copy of each and move the rest to Trash.`}
+              : `${groupCount} group${groupCount === 1 ? '' : 's'} of identical files. Keep one copy of each and move the rest to Trash.`}
           </p>
           <button type="button" className="dl-promo-btn" onClick={() => onNavigate('duplicates')}>
             Review duplicates
@@ -221,7 +244,7 @@ export default function OverviewPage({
             <h2 id="dl-ft-h">Space by file type</h2>
             <span className="dl-card-sub">Shows what kind of files fill your disk</span>
           </div>
-          {results.length === 0 ? (
+          {waiting ? <div className="dl-empty">{message}</div> : totalFiles === 0 ? (
             <div className="dl-empty">
               File type breakdown will appear after your first completed scan.
             </div>
@@ -248,7 +271,7 @@ export default function OverviewPage({
             <span className="dl-card-sub">Files go to Trash, never deleted for good.</span>
           </div>
 
-          {duplicateGroups.length === 0 ? (
+          {pending || detailError ? <div className="dl-empty">{message}</div> : duplicateGroups.length === 0 ? (
             <div className="dl-empty">
               No duplicate groups found in this scan.
             </div>
@@ -300,10 +323,10 @@ export default function OverviewPage({
           <h2 id="dl-lf-h">Largest files</h2>
           <label className="dl-srch">
             <SearchIcon size={18} stroke="currentColor" />
-            <input type="search" aria-label="Search scanned files and folders" placeholder="Search scanned files and folders"
+            <input disabled={pending || Boolean(detailError)} type="search" aria-label="Search scanned files and folders" placeholder="Search scanned files and folders"
               value={searchQuery} onChange={e => onSearch(e.target.value)} />
           </label>
-          {filteredFiles.length === 0 ? (
+          {pending || detailError ? <div className="dl-empty">{message}</div> : filteredFiles.length === 0 ? (
             <div className="dl-empty">
               {searchQuery
                 ? `No files match "${searchQuery}".`

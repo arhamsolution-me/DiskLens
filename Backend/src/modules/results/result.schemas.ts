@@ -215,6 +215,8 @@ export const errorReportSchema = z
 export type ErrorReportInput = z.infer<typeof errorReportSchema>;
 
 export const getJobResultsQuerySchema = z.object({
+  dashboard: z.literal('true').optional(),
+  cursor: z.string().uuid().optional(),
   recordsOnly: z.literal('true').optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(50),

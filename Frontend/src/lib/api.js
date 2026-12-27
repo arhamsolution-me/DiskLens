@@ -54,6 +54,18 @@ export async function apiRequest(path, options = {}) {
 
 const jobResultsCache = new Map();
 
+async function readDashboardPage(jobId, params) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await api.getJobResults(jobId, { ...params, dashboard: true });
+    } catch (error) {
+      const transient = error instanceof TypeError || [500, 502, 503, 504].includes(error.status);
+      if (!transient || attempt >= 2) throw error;
+      await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+    }
+  }
+}
+
 export const api = {
   async health() {
     const data = await apiRequest('/api/health');
@@ -98,11 +110,14 @@ export const api = {
     if (params.page) qs.set('page', String(params.page));
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.duplicatesOnly) qs.set('duplicatesOnly', 'true');
+    if (params.dashboard) qs.set('dashboard', 'true');
+    if (params.cursor) qs.set('cursor', params.cursor);
     if (params.recordsOnly) qs.set('recordsOnly', 'true');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiRequest(`/api/jobs/${encodeURIComponent(jobId)}/results${suffix}`);
   },
   invalidateJobResultsCache: (jobId) => {
+    try { sessionStorage.removeItem('dl:overview'); } catch { /* Storage is optional. */ }
     if (jobId) {
       jobResultsCache.delete(jobId);
     } else {
@@ -115,8 +130,34 @@ export const api = {
       return jobResultsCache.get(jobId);
     }
 
+    const pending = api.loadJobResults(jobId);
+    jobResultsCache.set(jobId, pending);
+    try {
+      const payload = await pending;
+      if (!payload.results.length && jobResultsCache.get(jobId) === pending) jobResultsCache.delete(jobId);
+      return payload;
+    } catch (error) {
+      if (jobResultsCache.get(jobId) === pending) jobResultsCache.delete(jobId);
+      throw error;
+    }
+  },
+  async loadJobResults(jobId) {
     const pageSize = 1000;
-    const firstData = await api.getJobResults(jobId, { page: 1, limit: pageSize });
+    const firstData = await readDashboardPage(jobId, { page: 1, limit: pageSize });
+    if (firstData && 'nextCursor' in firstData) {
+      const results = [...firstData.results];
+      let cursor = firstData.nextCursor;
+      while (cursor) {
+        const chunk = await readDashboardPage(jobId, { cursor });
+        if (!chunk || !('nextCursor' in chunk) || chunk.nextCursor === cursor) {
+          throw new Error('Scan results changed. Please retry.');
+        }
+        results.push(...chunk.results);
+        cursor = chunk.nextCursor;
+      }
+      results.sort((a, b) => b.sizeBytes - a.sizeBytes || a.path.localeCompare(b.path));
+      return { results, total: results.length };
+    }
     const firstBatch = Array.isArray(firstData?.results) ? firstData.results : [];
     const total = Number(firstData?.total ?? firstBatch.length) || 0;
     const totalPages = Math.ceil(total / pageSize);
@@ -146,9 +187,6 @@ export const api = {
       results: allResults,
       total: firstData?.total ?? allResults.length,
     };
-    if (allResults.length > 0) {
-      jobResultsCache.set(jobId, payload);
-    }
     return payload;
   },
   createTrashRequest: ({ jobId, paths }) =>

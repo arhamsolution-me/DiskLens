@@ -43,9 +43,24 @@ try {
   assert.equal(Number(saved.rows[0].count),2);
   await db.query('delete from scan_jobs where id=$1',[id]);
   console.log('Migration 007 and repeated batch passed on local PostgreSQL');
+  const bulk = await import('../src/modules/results/bulk.ts');
+  closeUploadPool = bulk.closeUploadPool;
+  await db.query("insert into scan_jobs(id,status) values ($1,'running')",[id]);
+  const files = Array.from({ length: 2002 }, (_,i) => ({
+    name: String(i), path: '/'+i, extension: '', size: i%1001,
+    hash: 'a'.repeat(64), lastModified: null,
+  }));
+  await Promise.all([bulk.copyBatch(id,files.slice(0,1001)),bulk.copyBatch(id,files.slice(1001))]);
+  await assert.rejects(bulk.finalizeDuplicates(id,2003),/Incomplete upload/);
+  await Promise.all([bulk.finalizeDuplicates(id,2002),bulk.finalizeDuplicates(id,2002)]);
+  await bulk.copyBatch(id,files.slice(0,1001));
+  await bulk.finalizeDuplicates(id,2002);
+  const check = await db.query('select count(*) from scan_results where job_id=$1 and is_duplicate and duplicate_count=2',[id]);
+  assert.equal(Number(check.rows[0].count),2002);
+  await db.query('delete from scan_jobs where id=$1',[id]);
+  console.log('Concurrent completion, count guard, multi-page patch and replay passed');
   globalThis.copyDb = db;
   if (process.env.DISKLENS_MIGRATION_ONLY !== '1') {
-    ({ closeUploadPool } = await import('../src/modules/results/bulk.ts'));
     const { app } = await import('../src/app.ts');
     server = app.listen(3299,'127.0.0.1');
     await once(server,'listening');

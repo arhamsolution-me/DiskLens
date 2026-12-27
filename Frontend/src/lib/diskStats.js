@@ -180,13 +180,15 @@ export function normalizeDuplicateGroups(backendGroups, files) {
   for (const f of files) {
     const hash = f.sha256 || f.hash;
     if (!hash) continue;
-    const arr = byHash.get(hash) || [];
+    const key = getFileSize(f) + ":" + hash;
+    const arr = byHash.get(key) || [];
     arr.push(f);
-    byHash.set(hash, arr);
+    byHash.set(key, arr);
   }
   return Array.from(byHash.entries())
     .filter(([, arr]) => arr.length > 1)
-    .map(([hash, arr]) => {
+    .map(([, arr]) => {
+      const hash = arr[0].sha256 || arr[0].hash;
       const sizeBytes = getFileSize(arr[0]);
       const name = arr[0].name || arr[0].path || 'Duplicate file';
       return {

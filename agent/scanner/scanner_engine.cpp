@@ -444,12 +444,20 @@ void runScanJob(json payload) {
             ready.clear();
             gState.progress = 50 + int(49 * gState.records.size() / std::max<size_t>(1, collected.size()));
         };
-        for (const auto& bucket : sizeBuckets) {
+        for (auto& bucket : sizeBuckets) {
             for (auto idx : bucket.second) {
                 auto& file = collected[idx];
                 if (hashDuplicates && bucket.second.size() > 1 && waitIfPausedOrStopped())
                     file.hash = computeSha256(fs::u8path(file.path));
-                ready.push_back(std::move(file));
+            }
+            // Keep matching hashes adjacent so a batch usually contains the whole group.
+            if (hashDuplicates && bucket.second.size() > 1) {
+                std::sort(bucket.second.begin(), bucket.second.end(), [&](size_t a, size_t b) {
+                    return collected[a].hash < collected[b].hash;
+                });
+            }
+            for (auto idx : bucket.second) {
+                ready.push_back(std::move(collected[idx]));
                 if (ready.size() >= 500) flush();
             }
         }

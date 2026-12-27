@@ -9,6 +9,15 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <nlohmann/json.hpp>
 
 namespace disklens::scanner {
@@ -132,19 +141,52 @@ bool initializeScanner(const string& scannerExecutablePath) {
         logger::logSecurityEvent("scan_manager: scannerExecutablePath does not match AgentConfig::scannerPath");
         return false;
     }
-    if (!security::verifyExecutable(cfg.scannerPath, cfg.scannerSha256)) {
-        json errOut = {
-            {"module", "scan_manager"},
-            {"action", "initializeScanner"},
-            {"status", "error"},
-            {"message", "Scanner executable verification failed"}
-        };
-        cerr << errOut.dump() << endl;
-        return false;
+    string resolvedPath = cfg.scannerPath;
+    if (!security::verifyExecutable(resolvedPath, cfg.scannerSha256)) {
+        // If configured scannerPath is missing (e.g. agent folder was moved),
+        // try disklens-scanner in the same directory as the running agent executable.
+        error_code ec;
+        if (!filesystem::exists(resolvedPath, ec)) {
+            filesystem::path exeDir;
+#ifdef _WIN32
+            wchar_t buf[MAX_PATH] = {0};
+            if (GetModuleFileNameW(nullptr, buf, MAX_PATH) > 0) {
+                exeDir = filesystem::path(buf).parent_path();
+            }
+            const filesystem::path candidate = exeDir / "disklens-scanner.exe";
+#else
+            error_code lec;
+            const auto selfExe = filesystem::read_symlink("/proc/self/exe", lec);
+            const filesystem::path candidate = (!lec ? selfExe.parent_path() : filesystem::current_path()) / "disklens-scanner";
+#endif
+            if (!candidate.empty() && filesystem::exists(candidate, ec) &&
+                security::verifyExecutable(candidate.string(), cfg.scannerSha256)) {
+                resolvedPath = candidate.string();
+                logger::logInfo("scan_manager: using sibling scanner executable: " + resolvedPath);
+            } else {
+                json errOut = {
+                    {"module", "scan_manager"},
+                    {"action", "initializeScanner"},
+                    {"status", "error"},
+                    {"message", "Scanner executable verification failed"}
+                };
+                cerr << errOut.dump() << endl;
+                return false;
+            }
+        } else {
+            json errOut = {
+                {"module", "scan_manager"},
+                {"action", "initializeScanner"},
+                {"status", "error"},
+                {"message", "Scanner executable verification failed"}
+            };
+            cerr << errOut.dump() << endl;
+            return false;
+        }
     }
 
     string bridgeResponse;
-    if (!exchangeScanData("INIT", scannerExecutablePath, bridgeResponse)) {
+    if (!exchangeScanData("INIT", resolvedPath, bridgeResponse)) {
         return false;
     }
 
@@ -159,14 +201,14 @@ bool initializeScanner(const string& scannerExecutablePath) {
 
     lock_guard<mutex> lock(scanManagerMutex);
     scanState.initialized = true;
-    scanState.executablePath = scannerExecutablePath;
+    scanState.executablePath = resolvedPath;
     scanState.lastProgress = 0;
 
     json okOut = {
         {"module", "scan_manager"},
         {"action", "initializeScanner"},
         {"status", "initialized"},
-        {"executablePath", scannerExecutablePath}
+        {"executablePath", resolvedPath}
     };
     cout << okOut.dump() << endl;
     return true;

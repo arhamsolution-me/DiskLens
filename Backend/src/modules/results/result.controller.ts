@@ -119,6 +119,13 @@ export class ResultController {
 
       const { jobId } = jobIdParamSchema.parse(req.params);
       const query = getJobResultsQuerySchema.parse(req.query);
+      if (query.dashboard) {
+        const chunk = await this.resultService.dashboardChunk(userId, jobId, query.cursor);
+        if (chunk) {
+          res.set('Cache-Control', 'private, no-store').json(chunk);
+          return;
+        }
+      }
       const result = await this.resultService.getJobResults(userId, jobId, query);
       res.status(200).json(result);
     } catch (err) {

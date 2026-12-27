@@ -39,6 +39,28 @@ struct TrashCandidate {
     std::string sha256;
 };
 
+// Plain-English reasons shown in the app so users understand what happened.
+constexpr const char* kReasonMissingMetadata =
+    "This file is missing some details from the scan. Run a new scan and try again.";
+constexpr const char* kReasonUnsafePath =
+    "DiskLens blocked this file for safety because its path is not allowed.";
+constexpr const char* kReasonInvalidPath =
+    "This file's path is not valid, so DiskLens skipped it. Run a new scan to refresh the list.";
+constexpr const char* kReasonFolderMissing =
+    "This file's folder no longer exists on this device. It may have been moved, renamed, or deleted since the scan. Run a new scan to refresh the list.";
+constexpr const char* kReasonFolderUnreadable =
+    "DiskLens could not open this file's folder. It may be protected, or you may not have permission to change it.";
+constexpr const char* kReasonOutsideAllowed =
+    "DiskLens is not allowed to remove files from this folder. Check the allowed folders in your Local Agent settings, or choose files from an allowed folder.";
+constexpr const char* kReasonFileMissing =
+    "This file no longer exists on this device. It may have been moved, renamed, or deleted since the scan. Run a new scan to refresh the list.";
+constexpr const char* kReasonFileUnreadable =
+    "DiskLens could not read this file. It may be protected, or you may not have permission to change it.";
+constexpr const char* kReasonNotRegularFile =
+    "This item is not a regular file, so DiskLens cannot move it to the Recycle Bin.";
+constexpr const char* kReasonFileChanged =
+    "This file changed after the scan, so DiskLens skipped it. Run a new scan and try again.";
+
 bool moveFileToRecycleBin(const std::string& utf8Path, std::string& outError) {
 #ifdef _WIN32
     fs::path p = fs::u8path(utf8Path);
@@ -54,7 +76,9 @@ bool moveFileToRecycleBin(const std::string& utf8Path, std::string& outError) {
 
     const int rc = ::SHFileOperationW(&op);
     if (rc != 0 || op.fAnyOperationsAborted) {
-        outError = "Windows Recycle Bin move failed (code " + std::to_string(rc) + ")";
+        outError = "Windows could not move this file to the Recycle Bin (error code " +
+                   std::to_string(rc) +
+                   "). Make sure the file is not open in another app, then try again.";
         return false;
     }
     return true;
@@ -67,7 +91,7 @@ bool moveFileToRecycleBin(const std::string& utf8Path, std::string& outError) {
     } else if (home && home[0] != '\0') {
         trashRoot = fs::path(home) / ".local" / "share" / "Trash";
     } else {
-        outError = "Trash directory could not be determined";
+        outError = "DiskLens could not find the Trash folder on this device. Try again or check your desktop settings.";
         return false;
     }
 
@@ -77,7 +101,7 @@ bool moveFileToRecycleBin(const std::string& utf8Path, std::string& outError) {
     fs::create_directories(filesDir, ec);
     fs::create_directories(infoDir, ec);
     if (ec) {
-        outError = "Failed to prepare Trash directory";
+        outError = "DiskLens could not prepare the Trash folder. Try again in a moment.";
         return false;
     }
 
@@ -101,7 +125,7 @@ bool moveFileToRecycleBin(const std::string& utf8Path, std::string& outError) {
     {
         std::ofstream info(infoFile);
         if (!info) {
-            outError = "Failed to write Trash metadata";
+            outError = "DiskLens could not write Trash information for this file. Try again in a moment.";
             return false;
         }
         info << "[Trash Info]\n"
@@ -111,8 +135,10 @@ bool moveFileToRecycleBin(const std::string& utf8Path, std::string& outError) {
 
     fs::rename(src, dest, ec);
     if (ec) {
+        logger::logError("TrashManager: failed to move file to Trash: " + ec.message());
         fs::remove(infoFile, ec);
-        outError = "Failed to move file to Trash: " + ec.message();
+        outError =
+            "DiskLens could not move this file to the Trash. Make sure you have permission to change this folder, then try again.";
         return false;
     }
     return true;
@@ -187,14 +213,14 @@ bool pollAndHandleTrashRequest() {
         std::string sha256 = entry.value("sha256", "");
 
         if (path.empty() || sha256.empty()) {
-            failedItems.push_back({{"path", path}, {"reason", "Missing path or SHA-256 hash"}});
+            failedItems.push_back({{"path", path}, {"reason", kReasonMissingMetadata}});
             continue;
         }
         if (path.find('\0') != std::string::npos ||
             path.rfind("\\\\", 0) == 0 || path.rfind("//", 0) == 0 ||
             !security::preventPathTraversal(path)) {
             logger::logSecurityEvent("TrashManager: blocked unsafe file path");
-            failedItems.push_back({{"path", path}, {"reason", "Path is unsafe or traversal rejected"}});
+            failedItems.push_back({{"path", path}, {"reason", kReasonUnsafePath}});
             continue;
         }
 
@@ -202,28 +228,55 @@ bool pollAndHandleTrashRequest() {
         const fs::path parentPath = filePath.parent_path();
         if (!filePath.is_absolute() || parentPath.empty()) {
             logger::logSecurityEvent("TrashManager: blocked non-absolute file path");
-            failedItems.push_back({{"path", path}, {"reason", "File path must be absolute"}});
+            failedItems.push_back({{"path", path}, {"reason", kReasonInvalidPath}});
+            continue;
+        }
+
+        // Check the folder before the scope rules: a stale scan entry often
+        // points to a folder that was moved or deleted, which is not a
+        // security block and should be explained in plain language.
+        std::error_code ec;
+        const fs::file_status parentStatus = fs::status(parentPath, ec);
+        if (parentStatus.type() == fs::file_type::not_found ||
+            ec == std::errc::no_such_file_or_directory) {
+            failedItems.push_back({{"path", path}, {"reason", kReasonFolderMissing}});
+            continue;
+        }
+        if (ec || !fs::is_directory(parentStatus)) {
+            failedItems.push_back({{"path", path}, {"reason", kReasonFolderUnreadable}});
             continue;
         }
 
         const std::string parentDir = parentPath.u8string();
-        if (!security::validatePath(parentDir) ||
-            !security::validateScanScope(parentDir, cfg.allowedScanRoots)) {
+        if (!security::validatePath(parentDir)) {
+            logger::logSecurityEvent("TrashManager: blocked unreadable folder");
+            failedItems.push_back({{"path", path}, {"reason", kReasonFolderUnreadable}});
+            continue;
+        }
+        if (!security::validateScanScope(parentDir, cfg.allowedScanRoots)) {
             logger::logSecurityEvent("TrashManager: blocked path outside allowed roots");
-            failedItems.push_back({{"path", path}, {"reason", "Path is unsafe or outside allowed roots"}});
+            failedItems.push_back({{"path", path}, {"reason", kReasonOutsideAllowed}});
             continue;
         }
 
-        std::error_code ec;
         const fs::file_status st = fs::symlink_status(filePath, ec);
-        if (ec || !fs::is_regular_file(st)) {
-            failedItems.push_back({{"path", path}, {"reason", "File missing, symlink, or not a regular file"}});
+        if (st.type() == fs::file_type::not_found ||
+            ec == std::errc::no_such_file_or_directory) {
+            failedItems.push_back({{"path", path}, {"reason", kReasonFileMissing}});
+            continue;
+        }
+        if (ec) {
+            failedItems.push_back({{"path", path}, {"reason", kReasonFileUnreadable}});
+            continue;
+        }
+        if (!fs::is_regular_file(st)) {
+            failedItems.push_back({{"path", path}, {"reason", kReasonNotRegularFile}});
             continue;
         }
 
         if (!security::checkFileIntegrity(path, sha256)) {
             logger::logSecurityEvent("TrashManager: SHA-256 mismatch before trash move");
-            failedItems.push_back({{"path", path}, {"reason", "File changed since last scan (SHA-256 mismatch)"}});
+            failedItems.push_back({{"path", path}, {"reason", kReasonFileChanged}});
             continue;
         }
 

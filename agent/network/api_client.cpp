@@ -113,7 +113,11 @@ HttpResponse request(const string& method, const string& endpoint,
     curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, writeBody);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &response.body);
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, endpoint.find("/results") != string::npos ? 120L : 30L);
+    // Final progress can include database reconciliation after the last batch.
+    const bool finishing = jsonBody && endpoint.find("/progress") != string::npos &&
+        (jsonBody->find("\"completed\"") != string::npos || jsonBody->find("\"cancelled\"") != string::npos);
+    const long timeout = finishing ? 240L : (endpoint.find("/results") != string::npos ? 120L : 30L);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, timeout);
     curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
 
     if (jsonBody) {

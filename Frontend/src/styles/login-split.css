@@ -6,9 +6,8 @@
    ============================================================ */
 
 .auth-page {
-  zoom: 0.84;
-  min-height: calc(100vh / 0.84);
-  min-height: calc(100dvh / 0.84);
+  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: stretch;
   background: var(--dl-bg);

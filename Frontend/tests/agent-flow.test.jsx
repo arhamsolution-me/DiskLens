@@ -48,3 +48,33 @@ it('keeps duplicate paths disabled until refreshed results arrive', async () => 
     vi.useRealTimers();
   }
 });
+
+it('groups failed trash moves under one plain-English explanation', async () => {
+  vi.useFakeTimers();
+  try {
+    api.getTrashRequests.mockReset()
+      .mockResolvedValueOnce({ requests: [{ id: 'r', status: 'pending' }] })
+      .mockResolvedValue({
+        requests: [{
+          id: 'r',
+          status: 'failed',
+          moved_paths: [],
+          failed_items: [
+            { path: 'C:\\old\\a.dll', reason: 'Path is unsafe or outside allowed roots' },
+            { path: 'C:\\old\\b.dll', reason: 'Path is unsafe or outside allowed roots' },
+          ],
+        }],
+      });
+    const groups = [{ id: 'g', name: 'copy', paths: ['C:\\old\\a.dll', 'C:\\old\\b.dll'], sizeBytes: 10, copies: 2, reclaimableBytes: 10 }];
+    await act(async () => { render(<DuplicatesPage jobId="job" duplicateGroups={groups} reclaimableBytes={10} onRefresh={vi.fn()} />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toMatch(/No files were moved\. 2 files could not be removed\./);
+    expect(alert.textContent).toContain('DiskLens could not access this file\'s folder.');
+    expect(alert.textContent).toContain('C:\\old\\a.dll');
+    expect(alert.textContent).toContain('C:\\old\\b.dll');
+    expect(alert.textContent).not.toMatch(/outside allowed roots|Path is unsafe/i);
+  } finally {
+    vi.useRealTimers();
+  }
+});

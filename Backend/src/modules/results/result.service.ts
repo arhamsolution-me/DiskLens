@@ -1,4 +1,4 @@
-import { copyBatch, finalizeDuplicates } from './bulk.ts';
+import { readDashboardChunk, copyBatch, finalizeDuplicates } from './bulk.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   FATAL_ERROR_TYPES,
@@ -661,6 +661,18 @@ export class ResultService {
       jobStatus: finalStatus,
       markedFailed: shouldMarkFailed,
     };
+  }
+
+  async dashboardChunk(userId: string, jobId: string, cursor?: string) {
+    const job = await this.fetchJob(jobId);
+    if (job.user_id !== userId) {
+      throw new ResultServiceError(403, 'FORBIDDEN', 'You do not own this scan job');
+    }
+    const chunk = await readDashboardChunk(jobId, userId, cursor);
+    if (cursor && !chunk?.results.length) {
+      throw new ResultServiceError(409, 'STALE_CURSOR', 'Scan results changed. Please retry.');
+    }
+    return chunk;
   }
 
   async getJobResults(

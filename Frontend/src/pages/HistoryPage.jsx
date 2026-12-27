@@ -18,6 +18,45 @@ export default function HistoryPage({ jobs, onNavigate, onCompareJob, onRefresh 
   const menuRef = useRef(null);
   const [deletingJobId, setDeletingJobId] = useState(null);
   const [deleteErr, setDeleteErr] = useState('');
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [confirmBulk, setConfirmBulk] = useState(false);
+
+  const deletableJobs = jobs.filter((j) => j.status !== 'running');
+  const allSelected = deletableJobs.length > 0 && deletableJobs.every((j) => selectedIds.includes(j.id));
+
+  function toggleSelectJob(jobId) {
+    setSelectedIds((prev) =>
+      prev.includes(jobId) ? prev.filter((id) => id !== jobId) : [...prev, jobId],
+    );
+  }
+
+  function toggleSelectAll() {
+    if (allSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(deletableJobs.map((j) => j.id));
+    }
+  }
+
+  async function handleBulkDelete() {
+    if (deletingJobId || selectedIds.length === 0) return;
+    setConfirmBulk(false);
+    setDeletingJobId('bulk');
+    setDeleteErr('');
+    try {
+      for (const jobId of selectedIds) {
+        await api.deleteJob(jobId);
+        api.invalidateJobResultsCache(jobId);
+        if (selectedJobId === jobId) setSelectedJobId(null);
+      }
+      setSelectedIds([]);
+      if (onRefresh) await onRefresh();
+    } catch (err) {
+      setDeleteErr(err.message || 'Failed to delete selected scans');
+    } finally {
+      setDeletingJobId(null);
+    }
+  }
 
   useEffect(() => {
     if (!selectedJobId) return;
@@ -121,12 +160,27 @@ export default function HistoryPage({ jobs, onNavigate, onCompareJob, onRefresh 
         <p>{formatDateTime(jobs.find(job => job.id === confirmId)?.created_at)}</p>
         <p>This permanently removes the scan and its results from history. Files on your computer stay unchanged.</p>
       </Dialog>}
+      {confirmBulk && <Dialog title={`Delete ${selectedIds.length} scan record(s)?`} action="Delete selected" danger
+        close={() => setConfirmBulk(false)} confirm={handleBulkDelete}>
+        <p>This permanently removes the selected scan records and their results from history. Duplicate files already moved to Trash are not restored.</p>
+      </Dialog>}
       <header className="dl-ph">
         <div>
           <h1>Scan history</h1>
           <p>Review past scans, explore folders or compare results.</p>
         </div>
         <div className="dl-acts">
+          {selectedIds.length > 0 && (
+            <button
+              type="button"
+              className="dl-b2"
+              disabled={Boolean(deletingJobId)}
+              style={{ color: 'var(--danger, #DC2626)', borderColor: 'var(--danger, #DC2626)' }}
+              onClick={() => setConfirmBulk(true)}
+            >
+              {deletingJobId === 'bulk' ? 'Deleting…' : `Delete selected (${selectedIds.length})`}
+            </button>
+          )}
           <button type="button" className="dl-b1" onClick={() => onNavigate('scans')}>
             Start new scan
           </button>
@@ -147,6 +201,16 @@ export default function HistoryPage({ jobs, onNavigate, onCompareJob, onRefresh 
             <table className="dl-tb dl-history">
               <thead>
                 <tr>
+                  <th scope="col" style={{ width: 38 }}>
+                    <input
+                      type="checkbox"
+                      aria-label="Select all deletable scans"
+                      checked={allSelected}
+                      disabled={deletableJobs.length === 0 || Boolean(deletingJobId)}
+                      onChange={toggleSelectAll}
+                      style={{ width: 16, height: 16, accentColor: '#F97316', cursor: 'pointer' }}
+                    />
+                  </th>
                   <th scope="col">Date</th>
                   <th scope="col">Folder</th>
                   <th scope="col">Mode</th>
@@ -162,6 +226,16 @@ export default function HistoryPage({ jobs, onNavigate, onCompareJob, onRefresh 
                   const isDeleting = deletingJobId === j.id;
                   return (
                     <tr key={j.id} className={selectedJobId === j.id ? "dl-selected" : undefined}>
+                      <td data-label="Select">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select scan ${formatDateTime(j.created_at)}`}
+                          checked={selectedIds.includes(j.id)}
+                          disabled={j.status === 'running' || Boolean(deletingJobId)}
+                          onChange={() => toggleSelectJob(j.id)}
+                          style={{ width: 16, height: 16, accentColor: '#F97316', cursor: j.status === 'running' ? 'not-allowed' : 'pointer' }}
+                        />
+                      </td>
                       <td data-label="Date">{formatDateTime(j.created_at)}</td>
                       <td data-label="Folder" style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13 }}>
                         {j.target_path || (j.scan_mode === 'full_scan' ? '/ (Entire system)' : 'User folders')}

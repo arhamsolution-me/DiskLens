@@ -41,7 +41,7 @@ body {font-size:var(--body); font-variant-numeric:tabular-nums}
 .dl-shell button:disabled,.auth-page button:disabled {cursor:not-allowed;opacity:.65}
 button:enabled:active {transform:scale(.98)}
 html body :is(button,input,select,a,[tabindex]):focus-visible {outline:3px solid var(--focus);outline-offset:3px}
-.dl-srch:focus-within,.auth-input-wrap:focus-within {box-shadow:0 0 0 2px var(--focus)}
+.dl-srch:focus-within {box-shadow:0 0 0 2px var(--focus)}
 .dl-srch input:focus-visible,.auth-input-wrap input:focus-visible {outline:none}
 input[type=checkbox] {accent-color:var(--action);width:18px;height:18px;flex:none}
 .dl-top-right,.dl-acts {flex-wrap:wrap}
@@ -62,7 +62,7 @@ input[type=checkbox] {accent-color:var(--action);width:18px;height:18px;flex:non
 .dl-seg-btn {min-height:40px}
 .dl-seg-btn:hover:enabled {color:var(--dl-text);background:var(--dl-surface)}
 .dl-notice {display:flex;gap:12px;align-items:center;justify-content:space-between;background:var(--dl-surface);color:var(--danger);border:1px solid currentColor;border-radius:12px;padding:14px;overflow-wrap:anywhere}
-.dl-dialog {width:min(480px,92vw);max-height:88dvh;padding:0;background:var(--dl-surface);color:var(--dl-text);border:1px solid var(--dl-border);border-radius:18px;box-shadow:0 24px 70px #03071244}
+.dl-dialog {width:min(780px,94vw);max-height:88dvh;padding:0;background:var(--dl-surface);color:var(--dl-text);border:1px solid var(--dl-border);border-radius:18px;box-shadow:0 24px 70px #03071244}
 .dl-dialog::backdrop {background:#02061799}
 .dl-dialog form {padding:24px;display:grid;gap:16px;line-height:1.5;overflow-wrap:anywhere}
 .dl-dialog :is(p,h2,ul) {margin:0}
@@ -259,7 +259,7 @@ input[type=checkbox] {accent-color:var(--action);width:18px;height:18px;flex:non
     zoom: var(--desktop-scale);
   }
 
-  #root:has(.auth-page[data-mode=login]) { --desktop-scale: 0.88; }
+  #root:has(.auth-page) { --desktop-scale: 0.76; }
 
   #root :is(.auth-page, .dl-shell) {
     min-height: calc(100dvh / var(--desktop-scale));

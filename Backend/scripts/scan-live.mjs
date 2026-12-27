@@ -12,7 +12,9 @@ import { once } from 'node:events';
 // Requires both dev servers and a fresh agent build. Uses a disposable account.
 const env = process.env;
 const localCopy = env.DISKLENS_LOCAL_COPY === '1';
-const apiBase = localCopy ? 'http://127.0.0.1:3299' : 'http://localhost:5173';
+const cloudCopy = env.DISKLENS_CLOUD_COPY === '1';
+if (cloudCopy && (localCopy || !env.DATABASE_URL)) throw Error('Expected cloud PostgreSQL connection');
+const apiBase = localCopy || cloudCopy ? 'http://127.0.0.1:3299' : 'http://localhost:5173';
 const full = env.DISKLENS_FULL_SCAN === '1';
 const bulk = env.DISKLENS_TEST_BULK === '1';
 const client = key => createClient(env.SUPABASE_URL, key, {
@@ -28,7 +30,7 @@ const scannerSha256 = createHash('sha256').update(fs.readFileSync(scannerPath)).
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'DiskLens-test-'));
 const targetPath = full ? 'C:\\' : path.join(home, 'sample');
 const copy = path.join(home, 'sample', 'copy.txt');
-let uid, child, token;
+let uid, child, token, testJob;
 async function api(route, body) {
   const response = await fetch(apiBase + '/api' + route, {
     method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(20000),
@@ -52,7 +54,7 @@ try {
   if (!full) fs.mkdirSync(targetPath);
   fs.mkdirSync(path.join(home, 'config'));
   fs.writeFileSync(path.join(home, 'config/agent.json'), JSON.stringify({
-    backendUrl: localCopy ? apiBase : 'http://localhost:3000', scannerPath, scannerSha256,
+    backendUrl: localCopy || cloudCopy ? apiBase : 'http://localhost:3000', scannerPath, scannerSha256,
     allowedScanRoots: [targetPath], heartbeatIntervalSeconds: 5,
   }));
   if (!full) {
@@ -100,7 +102,8 @@ try {
   const { job } = await api('/jobs', { deviceId: device.id, targetPath, fullScanApproved: full, scanMode: full ? 'full_scan' : 'custom_scan',
     options: { hashDuplicates: true, includeHidden: false, ignorePackages: full } });
   if (localCopy) await globalThis.copyDb.query("insert into scan_jobs(id,status) values ($1,'running')",[job.id]);
-  console.log('Queued');
+  testJob = job.id;
+  console.log('Queued', job.id, Date.now());
   await waitFor(async () => {
     const row = (await api('/jobs')).jobs.find(j => j.id === job.id);
     if (localCopy && row.upload) {
@@ -119,6 +122,26 @@ try {
       : await db.from('scan_results').select('id',{count:'exact',head:true}).eq('job_id',job.id);
     const row = (await api('/jobs')).jobs.find(j => j.id === job.id);
     assert.equal(result.count,row.files_scanned);
+    if (cloudCopy) {
+      assert.equal(row.progress,100);
+      const { default: pg } = await import('pg');
+      const connection = new pg.Client({connectionString: env.DATABASE_URL});
+      await connection.connect();
+      try {
+        const {rows} = await connection.query(`with verify as (
+          select sha256,is_duplicate,duplicate_group,duplicate_count,
+          case when sha256 is null then 1 else count(*) over(partition by size_bytes,sha256) end n
+          from scan_results where job_id=$1
+        ) select count(*) total,count(*) filter(where n>1) duplicates,
+          count(distinct duplicate_group) groups,
+          count(*) filter(where is_duplicate<>(n>1) or duplicate_count<>n or
+            duplicate_group is distinct from (case when n>1 then sha256 end)) mismatches
+          from verify`,[job.id]);
+        console.log('Independent verification',rows[0]);
+        assert.equal(Number(rows[0].total),result.count);
+        assert.equal(Number(rows[0].mismatches),0);
+      } finally { await connection.end(); }
+    }
     console.log('Verified uploaded total', result.count, 'elapsed ms',Date.now()-started);
   } else {
     const results = await api('/jobs/' + job.id + '/results');
@@ -148,6 +171,18 @@ try {
     const exited = once(child, 'exit');
     child.kill();
     await exited;
+  }
+  if (cloudCopy && full && uid && testJob) {
+    // Avoid the auth API cascading a full scan deletion under its short timeout.
+    const { default: pg } = await import('pg');
+    const cleanup = new pg.Client({connectionString: env.DATABASE_URL});
+    await cleanup.connect();
+    try {
+      await cleanup.query("set statement_timeout='240s'");
+      const deleted = await cleanup.query(`delete from scan_results where job_id=$1
+        and exists(select 1 from scan_jobs where id=$1 and user_id=$2)`,[testJob,uid]);
+      console.log('Temporary results removed',deleted.rowCount);
+    } finally { await cleanup.end(); }
   }
   if (uid) {
     const result = await admin.deleteUser(uid);
