@@ -284,6 +284,7 @@ bool exchangeScanData(const string& command,
         bridgeState.running = false;
         bridgeState.paused = false;
         bridgeState.progressPercent = 0;
+        bridgeState.totalRecords = 0;
         bridgeState.filesScanned = 0;
         bridgeState.bytesScanned = 0;
         bridgeState.finished = false;
@@ -318,6 +319,7 @@ bool exchangeScanData(const string& command,
         bridgeState.running = true;
         bridgeState.paused = false;
         bridgeState.progressPercent = 0;
+        bridgeState.totalRecords = 0;
         bridgeState.filesScanned = 0;
         bridgeState.bytesScanned = 0;
         bridgeState.finished = false;
@@ -453,6 +455,7 @@ bool exchangeScanData(const string& command,
             {"command", "PROGRESS"},
             {"jobId", bridgeState.activeJobId},
             {"progress", bridgeState.progressPercent},
+            {"totalRecords", bridgeState.totalRecords},
             {"filesScanned", bridgeState.filesScanned},
             {"bytesScanned", bridgeState.bytesScanned},
             {"finished", bridgeState.finished}
@@ -478,7 +481,8 @@ bool exchangeScanData(const string& command,
             const bool sent = (monitorScanner() == 1) && sendToScanner(requestText);
             bool gotMatch = false;
             json errMsg;
-            if (!pollScannerResponses(sent ? 15000 : 100, "records", gotMatch, errMsg)) {
+            if (!sent || !pollScannerResponses(30000, "records", gotMatch, errMsg) || !gotMatch) {
+                logger::logError("Scanner result page unavailable");
                 outResponse = errMsg.dump();
                 return false;
             }

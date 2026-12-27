@@ -32,7 +32,7 @@ int main() {
     {
         std::ifstream in(cfgPath);
         nlohmann::json saved = nlohmann::json::parse(in);
-        assert(saved["backendUrl"] == "https://localhost:3000");
+        assert(saved["backendUrl"] == constants::DEFAULT_BACKEND_URL);
         assert(saved.contains("scannerPath") && saved["scannerPath"] == "");
         assert(saved.contains("scannerSha256") && saved["scannerSha256"] == "");
         assert(saved.contains("allowedScanRoots") && saved["allowedScanRoots"].is_array() &&
@@ -52,10 +52,10 @@ int main() {
     }
     assert(!config::loadConfig(cfgPath, cfg));
 
-    // Non-https URL rejected
+    // Non-loopback HTTP URL rejected
     {
         std::ofstream out(cfgPath, std::ios::trunc);
-        out << R"({"backendUrl":"http://localhost:3000","heartbeatIntervalSeconds":30,"logDirectory":"logs"})";
+        out << R"({"backendUrl":"http://example.org:3000","heartbeatIntervalSeconds":30,"logDirectory":"logs"})";
     }
     assert(!config::loadConfig(cfgPath, cfg));
 
@@ -112,7 +112,7 @@ int main() {
     assert(reloaded.allowedScanRoots == custom.allowedScanRoots);
 
     assert(config::resetConfig(cfgPath, cfg));
-    assert(cfg.backendUrl == "https://localhost:3000");
+    assert(cfg.backendUrl == constants::DEFAULT_BACKEND_URL);
 
     std::cout << "All config tests passed" << std::endl;
     return 0;

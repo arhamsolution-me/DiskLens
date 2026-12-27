@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { Notice, Skeleton } from './components/Feedback';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { supabase } from './lib/supabase';
 import { api } from './lib/api';
-import LoginPage from './components/LoginPage';
-import Dashboard from './components/Dashboard';
+import LoginPage, { PasswordUpdate } from './components/LoginPage';
+
+const Dashboard = lazy(() => import('./components/Dashboard.jsx'));
 
 export default function App() {
-  const [user, setUser] = useState(null);
+  const [recovering, setRecovering] = useState(false);
+  const [user, setUser] = useState(undefined);
+  const [authError, setAuthError] = useState('');
   const [backendStatus, setBackendStatus] = useState('checking');
   const [dark, setDark] = useState(() => localStorage.getItem('disklens-theme') === 'dark');
   const [signingOut, setSigningOut] = useState(false);
@@ -17,15 +21,25 @@ export default function App() {
   }, [dark]);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
+    let active = true;
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (error) throw error;
       setUser(data?.session?.user ?? null);
+    }).catch(() => {
+      if (active) {
+        setUser(null);
+        setAuthError('Could not restore your session. Sign in again.');
+      }
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
-      // SIGNED_IN is handled by LoginPage's onSuccess after its success animation;
-      // reacting here would unmount the login page before the animation can play.
+      if (event === 'PASSWORD_RECOVERY') setRecovering(true);
+      if (event === 'SIGNED_OUT') {
+        setRecovering(false);
+        api.invalidateJobResultsCache?.();
+      }
       if (event === 'SIGNED_IN') return;
-      // keep the dashboard mounted while the sign-out animation plays
       if (event === 'SIGNED_OUT' && signingOutRef.current) return;
       setUser(session?.user ?? null);
     });
@@ -36,6 +50,7 @@ export default function App() {
       .catch(() => setBackendStatus('offline'));
 
     return () => {
+      active = false;
       listener?.subscription?.unsubscribe();
     };
   }, []);
@@ -54,20 +69,32 @@ export default function App() {
     signingOutRef.current = true;
     setSigningOut(true);
     try {
-      await supabase.auth.signOut();
+      setAuthError('');
+      const response = await supabase.auth.signOut();
+      if (response?.error) throw response.error;
+      window.history.replaceState(null, '', '/');
+      setRecovering(false);
+      setUser(null);
+    } catch {
+      setAuthError('Could not sign out. Check your connection and retry.');
     } finally {
-      setTimeout(() => {
-        setSigningOut(false);
-        signingOutRef.current = false;
-        setUser(null);
-      }, 1400);
+      setSigningOut(false);
+      signingOutRef.current = false;
     }
   }
 
+  if (recovering) return <PasswordUpdate close={handleSignOut} signOutError={authError} />;
+  if (user === undefined) return <Skeleton label="Opening DiskLens" />;
+
   if (!user) {
     return (
-      <LoginPage
-        onSuccess={(u) => setUser(u)}
+      <LoginPage initialError={authError}
+        onSuccess={(u) => {
+          // Only explicit sign-ins reset navigation. Session restoration keeps the current tab.
+          setAuthError('');
+          window.history.replaceState(null, '', '/dashboard');
+          setUser(u);
+        }}
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}
       />
@@ -76,13 +103,16 @@ export default function App() {
 
   return (
     <>
-      <Dashboard
-        user={user}
-        dark={dark}
-        onToggleTheme={() => setDark((d) => !d)}
-        onSignOut={handleSignOut}
-        backendStatus={backendStatus}
-      />
+      {authError && <Notice retry={handleSignOut}>{authError}</Notice>}
+      <Suspense fallback={<Skeleton label="Loading dashboard" />}>
+        <Dashboard
+          user={user}
+          dark={dark}
+          onToggleTheme={() => setDark((d) => !d)}
+          onSignOut={handleSignOut}
+          backendStatus={backendStatus}
+        />
+      </Suspense>
       {signingOut && (
         <div className="dl-signout-overlay" role="status" aria-live="assertive">
           <span className="dl-signout-spinner" aria-hidden="true" />

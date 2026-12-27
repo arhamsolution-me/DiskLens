@@ -3,8 +3,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
-#include <deque>
-#include <mutex>
+#include <thread>
 #include <chrono>
 #include <algorithm>
 #include <cctype>
@@ -16,21 +15,28 @@ namespace {
 using namespace std;
 using json = nlohmann::json;
 
-struct PendingReport {
-    string jobId;
-    string endpoint;
-    string payload;
-    int retryCount = 0;
-    long long delayMs = 500;
-    chrono::steady_clock::time_point nextRetryAt{};
-};
-
-deque<PendingReport> pendingReports;
-mutex reporterMutex;
-
-bool postJson(const string& endpoint, const string& payload) {
-    const HttpResponse resp = api::post(endpoint, payload, "");
-    return resp.status >= 200 && resp.status < 300;
+bool postJson(const string& endpoint, const string& payload, int expected = -1) {
+    bool refreshed = false;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const auto resp = api::post(endpoint, payload, "");
+        if (resp.status >= 200 && resp.status < 300) {
+            if (expected < 0) return true;
+            const auto ack = json::parse(resp.body, nullptr, false);
+            if (ack.is_object() && ack.contains("accepted") && ack["accepted"] == expected) return true;
+            logger::logError("Missing or incomplete result acknowledgement");
+            return false;
+        }
+        logger::logError("Scan report " + endpoint + " attempt " + to_string(attempt + 1)
+                         + " HTTP " + to_string(resp.status));
+        if (attempt == 3) break;
+        if (resp.status == 401 && !refreshed && auth::authenticateAgent()) {
+            refreshed = true;
+            continue;
+        }
+        if (resp.status != 0 && resp.status != 408 && resp.status != 429 && resp.status < 500) break;
+        this_thread::sleep_for(chrono::seconds(1 << attempt));
+    }
+    return false;
 }
 
 }  // namespace
@@ -48,18 +54,7 @@ bool reportScanStarted(const string& jobId) {
     };
     string payload = body.dump();
 
-    lock_guard<mutex> lock(reporterMutex);
-
-    if (!postJson(endpoint, payload)) {
-        PendingReport item{
-            jobId, endpoint, payload, 1, 1000,
-            chrono::steady_clock::now() + chrono::milliseconds(1000)
-        };
-        pendingReports.push_back(item);
-        reportError(jobId, "Failed to report scan started; queued for retry", "");
-        cerr << json({{"module", "result_reporter"}, {"action", "reportScanStarted"}, {"status", "queued_retry"}, {"jobId", jobId}}).dump() << endl;
-        return false;
-    }
+    if (!postJson(endpoint, payload)) return false;
 
     cout << "[SCAN] Reported start for job " << jobId << endl;
     return true;
@@ -70,103 +65,35 @@ bool reportResults(const string& jobId, const vector<string>& fileRecords) {
         return false;
     }
 
-    json filesArray = json::array();
-
-    for (const auto& rec : fileRecords) {
-        string lower = rec;
-        transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
-            return static_cast<char>(tolower(ch));
-        });
-
-        // Never send file contents or tokens/credentials
-        if (lower.find("\"content\"") != string::npos ||
-            lower.find("\"filecontent\"") != string::npos ||
-            lower.find("\"rawbytes\"") != string::npos ||
-            lower.find("\"token\"") != string::npos ||
-            lower.find("\"credential\"") != string::npos ||
-            lower.find("content=") != string::npos) {
-            reportError(jobId, "Blocked disallowed content or credential field in scan results", "");
-            return false;
-        }
-
-        // Extract only safe metadata fields when JSON is passed
-        try {
-            json parsed = json::parse(rec);
-            if (parsed.is_object()) {
-                json safeItem = json::object();
-                if (parsed.contains("name")) safeItem["name"] = parsed["name"];
-                if (parsed.contains("path")) safeItem["path"] = parsed["path"];
-                if (parsed.contains("extension")) safeItem["extension"] = parsed["extension"];
-                if (parsed.contains("size")) safeItem["size"] = parsed["size"];
-                if (parsed.contains("lastModified")) safeItem["lastModified"] = parsed["lastModified"];
-                if (parsed.contains("hash")) safeItem["hash"] = parsed["hash"];
-                if (parsed.contains("isDuplicate")) safeItem["isDuplicate"] = parsed["isDuplicate"];
-                if (parsed.contains("duplicateGroup")) safeItem["duplicateGroup"] = parsed["duplicateGroup"];
-                if (parsed.contains("duplicateCount")) safeItem["duplicateCount"] = parsed["duplicateCount"];
-                filesArray.push_back(safeItem);
-            } else {
-                filesArray.push_back(parsed);
+    constexpr size_t limit = 5000;
+    const string endpoint = "/api/jobs/" + jobId + "/results";
+    for (size_t offset = 0; offset < fileRecords.size(); offset += limit) {
+        json body = {{"jobId", jobId}, {"files", json::array()}};
+        auto& files = body["files"];
+        for (size_t i = offset; i < min(offset + limit, fileRecords.size()); ++i) {
+            auto item = json::parse(fileRecords[i], nullptr, false);
+            if (!item.is_object()) return false;
+            // Check field names only. A filename such as "token" is valid metadata.
+            for (auto it = item.begin(); it != item.end(); ++it) {
+                const auto& key = it.key();
+                if (!it.value().is_primitive() ||
+                    (key != "name" && key != "path" && key != "extension" &&
+                     key != "size" && key != "lastModified" && key != "hash" &&
+                     key != "isDuplicate" && key != "duplicateGroup" && key != "duplicateCount")) {
+                    logger::logError("Invalid result metadata field");
+                    return false;
+                }
             }
-        } catch (...) {
-            filesArray.push_back(rec);
+            files.push_back(std::move(item));
         }
+        const auto started = chrono::steady_clock::now();
+        if (!postJson(endpoint, body.dump(), static_cast<int>(files.size()))) return false;
+        const auto elapsed = chrono::duration_cast<chrono::milliseconds>(
+            chrono::steady_clock::now() - started).count();
+        logger::logInfo("[RESULTS] Uploaded " + to_string(files.size()) + " records in "
+                        + to_string(elapsed) + " ms for " + jobId);
     }
-
-    string endpoint = "/api/jobs/" + jobId + "/results";
-    constexpr size_t kMaxResultsBatchSize = 500;
-
-    lock_guard<mutex> lock(reporterMutex);
-
-    // Retry any pending unsent reports that are due
-    auto now = chrono::steady_clock::now();
-    deque<PendingReport> remaining;
-    while (!pendingReports.empty()) {
-        PendingReport pending = pendingReports.front();
-        pendingReports.pop_front();
-        if (now >= pending.nextRetryAt && postJson(pending.endpoint, pending.payload)) {
-            continue;
-        }
-        if (now >= pending.nextRetryAt) {
-            pending.retryCount++;
-            pending.delayMs = min(30000LL, 500LL * (1LL << min(pending.retryCount, 6)));
-            pending.nextRetryAt = now + chrono::milliseconds(pending.delayMs);
-        }
-        remaining.push_back(pending);
-    }
-    pendingReports = move(remaining);
-
-    // Backend enforces MAX_RESULTS_BATCH_SIZE = 500 per request
-    bool allSent = true;
-    const size_t total = filesArray.size();
-    for (size_t offset = 0; offset == 0 || offset < total; offset += kMaxResultsBatchSize) {
-        json batchFiles = json::array();
-        const size_t end = min(total, offset + kMaxResultsBatchSize);
-        for (size_t i = offset; i < end; ++i) {
-            batchFiles.push_back(filesArray[i]);
-        }
-
-        json body = {
-            {"jobId", jobId},
-            {"files", batchFiles}
-        };
-        string payload = body.dump();
-
-        if (!postJson(endpoint, payload)) {
-            PendingReport item{
-                jobId, endpoint, payload, 1, 1000,
-                chrono::steady_clock::now() + chrono::milliseconds(1000)
-            };
-            pendingReports.push_back(item);
-            reportError(jobId, "Failed to post scan results; queued for retry", "");
-            cerr << json({{"module", "result_reporter"}, {"action", "reportResults"}, {"status", "queued_retry"}, {"jobId", jobId}}).dump() << endl;
-            allSent = false;
-        } else {
-            cout << "[RESULTS] Uploaded " << batchFiles.size() << " file record(s) for job " << jobId << endl;
-        }
-        if (total == 0) break;
-    }
-
-    return allSent;
+    return true;
 }
 
 bool reportCompleted(const string& jobId, const string& finalStatus) {
@@ -192,36 +119,7 @@ bool reportCompleted(const string& jobId, const string& finalStatus) {
     };
     string payload = body.dump();
 
-    lock_guard<mutex> lock(reporterMutex);
-
-    // Flush any pending unsent reports before reporting completion
-    auto now = chrono::steady_clock::now();
-    deque<PendingReport> remaining;
-    while (!pendingReports.empty()) {
-        PendingReport pending = pendingReports.front();
-        pendingReports.pop_front();
-        if (now >= pending.nextRetryAt && postJson(pending.endpoint, pending.payload)) {
-            continue;
-        }
-        if (now >= pending.nextRetryAt) {
-            pending.retryCount++;
-            pending.delayMs = min(30000LL, 500LL * (1LL << min(pending.retryCount, 6)));
-            pending.nextRetryAt = now + chrono::milliseconds(pending.delayMs);
-        }
-        remaining.push_back(pending);
-    }
-    pendingReports = move(remaining);
-
-    if (!postJson(endpoint, payload)) {
-        PendingReport item{
-            jobId, endpoint, payload, 1, 1000,
-            chrono::steady_clock::now() + chrono::milliseconds(1000)
-        };
-        pendingReports.push_back(item);
-        reportError(jobId, "Failed to report job completion; queued for retry", "");
-        cerr << json({{"module", "result_reporter"}, {"action", "reportCompleted"}, {"status", "queued_retry"}, {"jobId", jobId}}).dump() << endl;
-        return false;
-    }
+    if (!postJson(endpoint, payload)) return false;
 
     cout << "[SCAN] Job " << jobId << " -> " << status << " (" << progressValue << "%)" << endl;
     return true;

@@ -7,6 +7,7 @@ import type {
   TrashItem,
   TrashRequestRecord,
 } from './trash.schemas.ts';
+import { humanizeFailedItems } from './trash.messages.ts';
 
 export class TrashServiceError extends Error {
   readonly statusCode: number;
@@ -225,7 +226,11 @@ export class TrashService {
     if (error) {
       throw new TrashServiceError(500, 'DATABASE_ERROR', 'Failed to load trash requests');
     }
-    return { requests: (data ?? []) as TrashRequestRecord[] };
+    const requests = ((data ?? []) as TrashRequestRecord[]).map((request) => ({
+      ...request,
+      failed_items: humanizeFailedItems(request.failed_items),
+    }));
+    return { requests };
   }
 
   async claimNextTrashRequest(deviceId: string): Promise<{
@@ -280,7 +285,9 @@ export class TrashService {
 
     const allowedPaths = new Set((existing.items ?? []).map((it) => it.path));
     const movedPaths = [...new Set(input.movedPaths.filter((p) => allowedPaths.has(p)))];
-    const failedItems = input.failedItems.filter((fi) => allowedPaths.has(fi.path));
+    const failedItems = humanizeFailedItems(
+      input.failedItems.filter((fi) => allowedPaths.has(fi.path)),
+    );
 
     // Delete moved rows one by one with .eq('path', ...) to avoid both PostgREST 1000-row cap and .in() escaping bugs
     if (movedPaths.length > 0) {

@@ -1,3 +1,4 @@
+#include <nlohmann/json.hpp>
 // AARZI: Developer 3 ka api_client.cpp ke bajaye tests aur API=mock build ke liye.
 // Ye asal server se baat nahi karta.
 #include "../common/declarations.cpp"
@@ -58,8 +59,8 @@ bool initializeClient(const std::string& baseUrl) {
 bool initializeClient(const std::string& baseUrl, const std::string& caBundlePath) {
     std::string url = baseUrl;
     while (!url.empty() && url.back() == '/') url.pop_back();
-    if (url.rfind("https://", 0) != 0 || url.size() <= 8 || hasLineBreak(url)) {
-        logger::logSecurityEvent("backend URL rejected: only https:// is allowed");
+    if ((url.rfind("https://", 0) != 0 && url != "http://localhost:3000") || url.size() <= 8 || hasLineBreak(url)) {
+        logger::logSecurityEvent("backend URL rejected: expected HTTPS or local test server");
         return false;
     }
 
@@ -101,6 +102,10 @@ HttpResponse post(const std::string& path, const std::string& body,
     path_ = path;
     body_ = body;
     if (useForced) return forced;
+    if (path.find("/results") != std::string::npos) {
+        auto count = nlohmann::json::parse(body).at("files").size();
+        return {200, nlohmann::json({{"accepted", count}}).dump(), ""};
+    }
     if (path == "/api/agents/register") {
         return {201, R"({"agentId":"mock-agent-1","enrollmentToken":"mock-enrollment-token-123456"})", ""};
     }

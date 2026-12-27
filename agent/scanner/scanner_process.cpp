@@ -179,8 +179,28 @@ bool launchScanner(const string& executablePath, const vector<string>& args) {
         return false;
     }
     if (executablePath != cfg.scannerPath) {
-        logger::logSecurityEvent("scanner_process: executablePath does not match AgentConfig::scannerPath");
-        return false;
+        error_code cfgEc;
+        bool allowedSibling = false;
+        if (!filesystem::exists(cfg.scannerPath, cfgEc)) {
+#ifdef _WIN32
+            wchar_t exeBuf[MAX_PATH] = {0};
+            if (GetModuleFileNameW(nullptr, exeBuf, MAX_PATH) > 0) {
+                const auto candidate = filesystem::path(exeBuf).parent_path() / "disklens-scanner.exe";
+                allowedSibling = (filesystem::path(executablePath).lexically_normal() == candidate.lexically_normal());
+            }
+#else
+            error_code lec;
+            const auto selfExe = filesystem::read_symlink("/proc/self/exe", lec);
+            if (!lec) {
+                const auto candidate = selfExe.parent_path() / "disklens-scanner";
+                allowedSibling = (filesystem::path(executablePath).lexically_normal() == candidate.lexically_normal());
+            }
+#endif
+        }
+        if (!allowedSibling) {
+            logger::logSecurityEvent("scanner_process: executablePath does not match AgentConfig::scannerPath");
+            return false;
+        }
     }
 
     error_code ec;
@@ -196,8 +216,8 @@ bool launchScanner(const string& executablePath, const vector<string>& args) {
         return false;
     }
 
-    // Verify executable integrity via Developer 3
-    if (!security::verifyExecutable(cfg.scannerPath, cfg.scannerSha256)) {
+    // Verify the resolved executable (including the sibling fallback) via Developer 3
+    if (!security::verifyExecutable(executablePath, cfg.scannerSha256)) {
         json errOut = {
             {"module", "scanner_process"},
             {"action", "launchScanner"},
@@ -221,7 +241,7 @@ bool launchScanner(const string& executablePath, const vector<string>& args) {
     }
 
 #ifdef _WIN32
-    const filesystem::path verifiedPath = filesystem::canonical(filesystem::u8path(cfg.scannerPath), ec);
+    const filesystem::path verifiedPath = filesystem::canonical(filesystem::u8path(executablePath), ec);
     if (ec || !filesystem::is_regular_file(verifiedPath, ec)) {
         logger::logSecurityEvent("scanner_process: failed to resolve verified scanner path");
         return false;

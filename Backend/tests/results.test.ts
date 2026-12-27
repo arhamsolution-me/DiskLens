@@ -52,6 +52,8 @@ class InMemoryDatabase {
   jobs = new Map<string, ScanJobForReport & { lease_until?: string | null }>();
   results: ScanResultRecord[] = [];
   events: StoredJobEvent[] = [];
+  upsertSizes: number[] = [];
+  upsertError: ((rowCount: number) => unknown) | null = null;
 
   seedJob(overrides: Partial<ScanJobForReport> = {}): ScanJobForReport {
     const job: ScanJobForReport = {
@@ -253,6 +255,11 @@ class InMemoryQueryBuilder implements ResultsSupabaseQueryBuilder {
         throw new Error(`Upsert not mocked for ${this.table}`);
       }
       const items = Array.isArray(this.payload) ? this.payload : this.payload ? [this.payload] : [];
+      this.db.upsertSizes.push(items.length);
+      const injectedError = this.db.upsertError?.(items.length);
+      if (injectedError) {
+        return { data: null, error: injectedError };
+      }
       const saved: ScanResultRecord[] = [];
       for (const item of items) {
         const existingIndex = this.db.results.findIndex(
@@ -388,6 +395,18 @@ describe('result.schemas validation', () => {
       progress: -1,
     });
     assert.equal(failed.progress, -1);
+  });
+
+  it('rejects inflated upload counters and accepts exact retry snapshots', () => {
+    const upload = { confirmed: 5000, total: 5001, rate: 3200, retrying: true };
+    assert.deepEqual(progressReportSchema.parse({upload}).upload, upload);
+    assert.throws(() => progressReportSchema.parse({upload: {...upload, total: 4999}}));
+    assert.throws(() => progressReportSchema.parse({upload: {...upload, rate: -1}}));
+  });
+
+  it('preserves distinct path keys across retries', () => {
+    const input = resultsReportSchema.parse({ files: ['/a', '/a '].map(path => ({name: 'a', size: 1, path})) });
+    assert.notEqual(input.files[0].path, input.files[1].path);
   });
 
   it('rejects -1 sentinel for non-failure/cancel states and rejects out-of-range progress', () => {
@@ -588,6 +607,62 @@ describe('ResultService lifecycle, authorization, and persistence', () => {
       () => service.reportProgress(DEVICE_ID, JOB_ID, { status: 'running', progress: 50 }),
       (err: unknown) => err instanceof ResultServiceError && err.statusCode === 409,
     );
+  });
+
+  it('saves 5000 records through the bulk function or the compatible fallback', async () => {
+    const db = new InMemoryDatabase();
+    db.seedJob({ status: 'running', progress: 50 });
+    const client = db.asClient();
+    const input = resultsReportSchema.parse({
+      files: Array.from({ length: 5000 }, (_, i) => ({
+        name: 'token', path: '/content=' + i, size: i, hash: i.toString(16).padStart(64, '0'),
+      })),
+    });
+    const service = new ResultService(client);
+    let calls = 0;
+    client.saveBatch = async (id, files) => {
+      assert.equal(id, JOB_ID);
+      assert.equal(files.length, 5000);
+      calls++;
+      return 0;
+    };
+    assert.equal((await service.reportResults(DEVICE_ID, JOB_ID, input)).accepted, 5000);
+    assert.equal(calls, 1);
+    client.saveBatch = async () => null;
+    assert.equal((await service.reportResults(DEVICE_ID, JOB_ID, input)).accepted, 5000);
+  });
+
+  it('splits REST fallback upserts on statement timeout and keeps other errors fatal', async () => {
+    const db = new InMemoryDatabase();
+    db.seedJob({ status: 'running', progress: 50 });
+    db.upsertError = (rowCount) => (rowCount > 250 ? { code: '57014' } : null);
+    const service = new ResultService(db.asClient());
+    const input = resultsReportSchema.parse({
+      files: Array.from({ length: 1200 }, (_, i) => ({
+        name: `file-${i}.txt`,
+        path: `/split/file-${i}.txt`,
+        extension: '.txt',
+        size: 100 + i,
+        lastModified: 1700000000 + i,
+      })),
+    });
+
+    const saved = await service.reportResults(DEVICE_ID, JOB_ID, input);
+    assert.equal(saved.accepted, 1200);
+    assert.equal(saved.duplicateGroupsFound, 0);
+    assert.equal(db.results.length, 1200);
+    // 1000-row chunk times out, splits to 500 (times out), then to 250 + 250; trailing 200 fits directly.
+    assert.deepEqual(db.upsertSizes, [1000, 500, 250, 250, 500, 250, 250, 200]);
+
+    db.upsertError = () => ({ code: '53400' });
+    db.upsertSizes.length = 0;
+    await assert.rejects(
+      () => service.reportResults(DEVICE_ID, JOB_ID, resultsReportSchema.parse({
+        files: [{ name: 'extra.txt', path: '/split/extra.txt', size: 1 }],
+      })),
+      (err: unknown) => err instanceof ResultServiceError && err.statusCode === 500,
+    );
+    assert.deepEqual(db.upsertSizes, [1]);
   });
 
   it('detects duplicates across multiple batches and is idempotent on retry', async () => {

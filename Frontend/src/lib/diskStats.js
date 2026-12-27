@@ -32,7 +32,7 @@ export function formatDateTime(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '-';
   const date = d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   return `${date}, ${time}`;
 }
 
@@ -121,7 +121,7 @@ export function computeFileTypeBreakdown(files) {
   });
 }
 
-const FOLDER_PALETTE = ['#0F172A', '#EA580C', '#334155', '#FB923C', '#94A3B8', '#F97316'];
+const FOLDER_PALETTE = ['var(--dl-folder-0)', '#EA580C', 'var(--dl-folder-2)', '#FB923C', '#94A3B8', '#F97316'];
 
 export function computeFolderBreakdown(files) {
   const buckets = new Map();
@@ -180,13 +180,15 @@ export function normalizeDuplicateGroups(backendGroups, files) {
   for (const f of files) {
     const hash = f.sha256 || f.hash;
     if (!hash) continue;
-    const arr = byHash.get(hash) || [];
+    const key = getFileSize(f) + ":" + hash;
+    const arr = byHash.get(key) || [];
     arr.push(f);
-    byHash.set(hash, arr);
+    byHash.set(key, arr);
   }
   return Array.from(byHash.entries())
     .filter(([, arr]) => arr.length > 1)
-    .map(([hash, arr]) => {
+    .map(([, arr]) => {
+      const hash = arr[0].sha256 || arr[0].hash;
       const sizeBytes = getFileSize(arr[0]);
       const name = arr[0].name || arr[0].path || 'Duplicate file';
       return {

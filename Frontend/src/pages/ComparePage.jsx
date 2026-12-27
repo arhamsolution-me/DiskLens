@@ -1,15 +1,17 @@
+import { Skeleton, Notice } from '../components/Feedback';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { formatBytes, formatDateTime, getFileSize, getFolderName } from '../lib/diskStats';
 import { ResetIcon } from '../components/Icons';
 
 export default function ComparePage({
-  completedJobs,
+  completedJobs, onNavigate,
   compareA,
   compareB,
   onChangeCompareA,
   onChangeCompareB,
 }) {
+  const [attempt, setAttempt] = useState(0);
   const [compareFilter, setCompareFilter] = useState('all');
   const [compareDataA, setCompareDataA] = useState(null);
   const [compareDataB, setCompareDataB] = useState(null);
@@ -17,10 +19,10 @@ export default function ComparePage({
   const [compareErr, setCompareErr] = useState('');
 
   useEffect(() => {
-    if (!compareA || !compareB) return;
+    setCompareErr('');
+    if (!compareA || !compareB || compareA === compareB) return;
     let cancelled = false;
     setCompareLoading(true);
-    setCompareErr('');
     Promise.all([
       api.getAllJobResults(compareA),
       api.getAllJobResults(compareB),
@@ -40,7 +42,7 @@ export default function ComparePage({
     return () => {
       cancelled = true;
     };
-  }, [compareA, compareB]);
+  }, [compareA, compareB, attempt]);
 
   const compareRows = useMemo(() => {
     if (!compareDataA?.results || !compareDataB?.results) return [];
@@ -74,27 +76,28 @@ export default function ComparePage({
       <header className="dl-ph">
         <div>
           <h1>Compare scans</h1>
-          <p>Inspect folder-level growth and freed space between two real snapshots.</p>
+          <p>Compare folder sizes. Change is the target size minus the baseline.</p>
         </div>
       </header>
 
       {completedJobs.length < 2 ? (
         <section className="dl-card">
           <div className="dl-empty">
-            You need at least 2 completed scans to compare disk usage changes. Currently completed: {completedJobs.length}.
+            You need at least 2 completed scans to compare disk usage changes. Completed so far: {completedJobs.length}.
           </div>
+          <button className="dl-b1" onClick={() => onNavigate('scans')}>Start a scan</button>
         </section>
       ) : (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 12 }}>
+            <div className="dl-compare-controls">
               <label className="dl-fld">
-                <span>Baseline (Earlier)</span>
+                <span>Baseline</span>
                 <select className="dl-select" value={compareA} onChange={(e) => onChangeCompareA(e.target.value)}>
                   <option value="" disabled>— Select scan —</option>
                   {completedJobs.map((j) => (
                     <option key={j.id} value={j.id}>
-                      {formatDateTime(j.created_at)} · {j.target_path || j.scan_mode}
+                      {formatBytes(j.bytes_scanned)} · {formatDateTime(j.created_at)} · {j.target_path || j.scan_mode}
                     </option>
                   ))}
                 </select>
@@ -104,23 +107,25 @@ export default function ComparePage({
                 type="button"
                 className="dl-b2"
                 style={{ minHeight: 46, padding: '0 14px' }}
-                title="Swap scans"
+                aria-label="Swap scans" title="Swap scans" disabled={!compareA || !compareB}
                 onClick={() => {
                   const tmp = compareA;
                   onChangeCompareA(compareB);
                   onChangeCompareB(tmp);
                 }}
               >
-                ⇄
+                <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M2 6h15l-4-4M18 14H3l4 4" />
+                </svg>
               </button>
 
               <label className="dl-fld">
-                <span>Target (Later)</span>
+                <span>Target</span>
                 <select className="dl-select" value={compareB} onChange={(e) => onChangeCompareB(e.target.value)}>
                   <option value="" disabled>— Select scan —</option>
                   {completedJobs.map((j) => (
                     <option key={j.id} value={j.id}>
-                      {formatDateTime(j.created_at)} · {j.target_path || j.scan_mode}
+                      {formatBytes(j.bytes_scanned)} · {formatDateTime(j.created_at)} · {j.target_path || j.scan_mode}
                     </option>
                   ))}
                 </select>
@@ -134,15 +139,16 @@ export default function ComparePage({
                 title="Reset comparison"
                 disabled={!compareA && !compareB}
                 onClick={() => {
+                  setCompareFilter('all');
                   onChangeCompareA('');
                   onChangeCompareB('');
                 }}
               >
-                <ResetIcon size={16} />
+                <ResetIcon size={16} /> Reset
               </button>
             </div>
 
-            <div className="dl-seg" role="radiogroup" aria-label="Diff filter">
+            <div className="dl-seg" role="group" aria-label="Diff filter">
               {[
                 ['all', 'All'],
                 ['up', 'Grew (+)'],
@@ -152,7 +158,7 @@ export default function ComparePage({
                   key={val}
                   type="button"
                   className={`dl-seg-btn${compareFilter === val ? ' active' : ''}`}
-                  onClick={() => setCompareFilter(val)}
+                  aria-pressed={compareFilter === val} onClick={() => setCompareFilter(val)}
                 >
                   {label}
                 </button>
@@ -160,41 +166,39 @@ export default function ComparePage({
             </div>
           </div>
 
-          {compareErr && (
-            <div role="alert" style={{ color: '#DC2626', fontSize: 13, fontWeight: 600 }}>
-              {compareErr}
-            </div>
-          )}
-
           <section className="dl-card" style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
             {!compareA || !compareB ? (
               <div className="dl-empty" style={{ border: 0 }}>
                 Select two scans above to compare their disk usage.
               </div>
+            ) : compareA === compareB ? (
+              <div className="dl-empty">Choose two different scans.</div>
+            ) : compareErr ? (
+              <Notice retry={() => setAttempt(n => n + 1)}>{compareErr}</Notice>
             ) : compareLoading ? (
-              <div className="dl-empty" style={{ border: 0 }}>Loading snapshot comparison...</div>
+              <Skeleton label="Comparing scans" />
             ) : compareRows.length === 0 ? (
               <div className="dl-empty" style={{ border: 0 }}>No folders match this filter.</div>
             ) : (
               <div className="dl-tbw" style={{ border: 0, borderRadius: 0 }}>
-                <table className="dl-tb">
+                <table className="dl-tb dl-compare">
                   <thead>
                     <tr>
                       <th scope="col">Folder</th>
-                      <th scope="col" className="r">Earlier</th>
-                      <th scope="col" className="r">Later</th>
+                      <th scope="col" className="r">Baseline</th>
+                      <th scope="col" className="r">Target</th>
                       <th scope="col" className="r">Change</th>
                     </tr>
                   </thead>
                   <tbody>
                     {compareRows.map((r) => (
                       <tr key={r.folder}>
-                        <td>{r.folder}</td>
-                        <td className="r">{formatBytes(r.a)}</td>
-                        <td className="r">{formatBytes(r.b)}</td>
-                        <td className="r">
+                        <td data-label="Folder">{r.folder}</td>
+                        <td data-label="Baseline" className="r">{formatBytes(r.a)}</td>
+                        <td data-label="Target" className="r">{formatBytes(r.b)}</td>
+                        <td data-label="Change" className="r">
                           <span className={`dl-chip${r.diff === 0 ? ' neutral' : ''}`}>
-                            {r.diff > 0 ? '+' : r.diff < 0 ? '−' : ''}
+                            {r.diff > 0 ? 'Grew +' : r.diff < 0 ? 'Shrank −' : 'Unchanged · '}
                             {formatBytes(Math.abs(r.diff))}
                           </span>
                         </td>

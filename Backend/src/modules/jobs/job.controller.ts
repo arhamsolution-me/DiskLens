@@ -1,3 +1,4 @@
+import { uploadFor } from '../results/upload-progress.ts';
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import {
@@ -43,6 +44,9 @@ export class JobController {
 
       const query = listJobsQuerySchema.parse(req.query);
       const result = await this.jobService.listJobs(userId, query);
+      for (const job of result.jobs) {
+        if (job.status === 'running') Object.assign(job, { upload: uploadFor(job.id) });
+      }
       res.status(200).json(result);
     } catch (err) {
       this.handleError(err, res, next);

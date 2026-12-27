@@ -3,6 +3,11 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: { manualChunks: { supabase: ['@supabase/supabase-js'] } },
+    },
+  },
   server: {
     port: 5173,
     proxy: {
@@ -17,6 +22,7 @@ export default defineConfig({
     port: 4173,
   },
   test: {
+    include: ['tests/**/*.test.{js,jsx}', 'legacy/tests/auth-shell.test.ts'],
     environment: 'jsdom',
     setupFiles: ['./tests/setup.ts'],
     restoreMocks: true,

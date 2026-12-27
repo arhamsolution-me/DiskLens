@@ -184,7 +184,7 @@ function buildFolderTree(results, rawTargetPath) {
   }
 
   // Choose sensible depth-0 starting nodes
-  let roots = [];
+  let roots;
   const targetParsed = rawTargetPath ? splitNormalizedPath(rawTargetPath) : { segments: [] };
   const targetKey = targetParsed.segments.length > 0 ? canonicalKey(targetParsed.segments, isWin) : '';
   const isDriveRoot =
@@ -221,16 +221,18 @@ function buildFolderTree(results, rawTargetPath) {
 }
 
 function TreeRows({ nodes, depth, parentBytes, openIds, onToggle }) {
-  return nodes.map((node) => {
+  // Bound the DOM work for wide folders while keeping every child accessible.
+  const [visible, setVisible] = useState(100);
+  const rows = nodes.slice(0, visible).map((node) => {
     const hasKids = node.children.length > 0;
     const isOpen = hasKids && openIds.has(node.id);
-    const pad = 16 + depth * 20;
+    const pad = 16 + Math.min(depth, 6) * 20;
     const depthClass = depth === 0 ? 'depth-0' : depth === 1 ? 'depth-1' : 'depth-2';
     const rawPct = parentBytes > 0 ? (node.totalBytes / parentBytes) * 100 : 0;
     const barPct = node.totalBytes > 0 ? Math.max(1.5, Math.min(100, rawPct)) : 0;
 
     const guides = [];
-    for (let k = 0; k < depth; k += 1) {
+    for (let k = 0; k < Math.min(depth, 6); k += 1) {
       const gx = 23 + k * 20;
       guides.push(
         `linear-gradient(90deg, transparent ${gx}px, var(--dl-tree-guide) ${gx}px, var(--dl-tree-guide) ${gx + 1}px, transparent ${gx + 1}px)`,
@@ -258,6 +260,14 @@ function TreeRows({ nodes, depth, parentBytes, openIds, onToggle }) {
       />
     );
   });
+  return <>
+    {rows}
+    {nodes.length > visible && <tr><td colSpan={5}>
+      <button type="button" className="dl-b2" onClick={() => setVisible(n => n + 100)}>
+        Show {Math.min(100, nodes.length - visible)} more · {formatCount(nodes.length - visible)} remaining
+      </button>
+    </td></tr>}
+  </>;
 }
 
 function TreeRowGroup({
@@ -285,7 +295,7 @@ function TreeRowGroup({
             : undefined
         }
       >
-        <td className="dl-tree-cell" style={firstCellStyle}>
+        <td data-label="Folder" className="dl-tree-cell" style={firstCellStyle}>
           {hasKids ? (
             <button
               type="button"
@@ -328,12 +338,12 @@ function TreeRowGroup({
             </span>
           )}
         </td>
-        <td style={{ fontSize: 13 }}>{node.largestItem}</td>
-        <td className="r">{formatCount(node.totalFiles)}</td>
-        <td className="r">
+        <td data-label="Largest item" style={{ fontSize: 13 }}>{node.largestItem}</td>
+        <td data-label="Files" className="r">{formatCount(node.totalFiles)}</td>
+        <td data-label="Size" className="r">
           <strong style={{ color: 'var(--dl-text)' }}>{formatBytes(node.totalBytes)}</strong>
         </td>
-        <td>
+        <td data-label="Share">
           <div
             className="dl-bar"
             style={{ height: 8 }}
@@ -445,7 +455,7 @@ export default function FolderTreeTable({ job, results, totalResults, loading, e
             borderRadius: 12,
             background: 'rgba(220, 38, 38, 0.08)',
             border: '1px solid rgba(220, 38, 38, 0.25)',
-            color: '#DC2626',
+            color: 'var(--danger)',
             fontSize: 13,
             fontWeight: 600,
           }}
@@ -459,7 +469,7 @@ export default function FolderTreeTable({ job, results, totalResults, loading, e
       ) : (
         <>
           <div className="dl-tbw">
-            <table className="dl-tb">
+            <table className="dl-tb dl-tree">
               <thead>
                 <tr>
                   <th scope="col">Folder</th>

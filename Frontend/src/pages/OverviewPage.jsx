@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { SearchIcon } from '../components/Icons';
+import { useEffect, useMemo, useState, useDeferredValue } from 'react';
 import {
   computeFileTypeBreakdown,
   computeFolderBreakdown,
@@ -18,14 +19,23 @@ export default function OverviewPage({
   jobs,
   results,
   duplicateGroups,
-  reclaimableBytes,
+  reclaimableBytes: liveBytes,
+  preview, pending, detailError, owner,
+  selectedJobId,
+  onSelectJob,
   loadingData,
-  searchQuery,
+  hasAgent, error,
   onNavigate,
   onStartCustomScan,
 }) {
+  const [searchQuery, onSearch] = useState('');
+  const query = useDeferredValue(searchQuery);
   const completedJobs = useMemo(() => jobs.filter((j) => j.status === 'completed'), [jobs]);
-  const latestJob = completedJobs[0] || jobs[0] || null;
+  const latestJob =
+    (selectedJobId && completedJobs.find((j) => j.id === selectedJobId)) ||
+    completedJobs[0] ||
+    jobs[0] ||
+    null;
 
   const totalBytesFromFiles = useMemo(() => results.reduce((s, f) => s + getFileSize(f), 0), [results]);
   const totalBytes = Math.max(
@@ -37,22 +47,54 @@ export default function OverviewPage({
     Number(latestJob?.files_scanned ?? latestJob?.filesScanned ?? 0) || 0,
   );
 
-  const folderBreakdown = useMemo(() => computeFolderBreakdown(results), [results]);
-  const fileTypeBreakdown = useMemo(() => computeFileTypeBreakdown(results), [results]);
+  const folders = useMemo(() => computeFolderBreakdown(results), [results]);
+  const types = useMemo(() => computeFileTypeBreakdown(results), [results]);
+
+  const cached = (pending || detailError) && preview?.job.id === latestJob?.id ? preview : null;
+  const waiting = (pending || detailError) && !cached;
+  const folderBreakdown = cached?.folders ?? folders;
+  const fileTypeBreakdown = cached?.types ?? types;
+  const reclaimableBytes = cached?.bytes ?? liveBytes;
+  const groupCount = cached?.count ?? duplicateGroups.length;
+  const message = detailError ? 'Details unavailable' : 'Loading details…';
+
+  useEffect(() => {
+    if (!owner || pending || detailError || error || latestJob !== completedJobs[0] || !latestJob) return;
+    const { id, status, created_at, completed_at } = latestJob;
+    const job = { id, status, created_at, completed_at, bytes_scanned: totalBytes, files_scanned: totalFiles };
+    try {
+      sessionStorage.setItem('dl:overview', JSON.stringify({
+        owner, job, folders, types, bytes: liveBytes, count: duplicateGroups.length,
+      }));
+    } catch { /* Keep working when browser storage is unavailable. */ }
+  }, [owner, pending, detailError, error, latestJob, completedJobs, totalBytes, totalFiles, folders, types, liveBytes, duplicateGroups]);
 
   const filteredFiles = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = query.trim().toLowerCase();
     const base = q
       ? results.filter((f) => `${f.name || ''} ${f.path || ''}`.toLowerCase().includes(q))
       : results;
     return [...base].sort((a, b) => getFileSize(b) - getFileSize(a)).slice(0, 5);
-  }, [results, searchQuery]);
+  }, [results, query]);
 
   const largestFileSize = filteredFiles.length > 0 ? Math.max(1, getFileSize(filteredFiles[0])) : 1;
 
   const ringCircumference = 2 * Math.PI * 78;
-  const ringPct = totalBytes > 0 ? 100 : 0;
+  const ringPct = totalBytes > 0 ? Math.min(100, 100 * reclaimableBytes / totalBytes) : 0;
   const ringDash = `${((ringPct / 100) * ringCircumference).toFixed(1)} ${ringCircumference.toFixed(1)}`;
+
+  if (!latestJob || error) return (
+    <section className="dl-card dl-welcome">
+      <div className="dl-ph"><h1>Disk overview</h1></div>
+      {error ? <p>Some scan data is unavailable. Retry above to refresh your overview.</p> : <>
+        <h2>{hasAgent ? 'Choose a folder to scan' : 'Connect your first computer'}</h2>
+        <p>Scan a folder locally to see which files take up space and review duplicates before moving anything to Trash.</p>
+        <button className="dl-b1" onClick={hasAgent ? onStartCustomScan : () => onNavigate('agent')}>
+          {hasAgent ? 'Choose folders' : 'Pair Local Agent'}
+        </button>
+      </>}
+    </section>
+  );
 
   return (
     <>
@@ -68,6 +110,22 @@ export default function OverviewPage({
           </p>
         </div>
         <div className="dl-acts">
+          {completedJobs.length > 1 && onSelectJob && (
+            <select
+              className="dl-select"
+              aria-label="Select scan to view on dashboard"
+              value={latestJob?.id || ''}
+              onChange={(e) => onSelectJob(e.target.value)}
+              style={{ maxWidth: 260 }}
+            >
+              {completedJobs.map((j, idx) => (
+                <option key={j.id} value={j.id}>
+                  {idx === 0 ? 'Latest · ' : ''}
+                  {formatDate(j.completed_at || j.created_at)} · {j.target_path || j.targetPath || j.scan_mode}
+                </option>
+              ))}
+            </select>
+          )}
           <button type="button" className="dl-b2" onClick={onStartCustomScan}>
             Choose folders
           </button>
@@ -77,13 +135,16 @@ export default function OverviewPage({
         </div>
       </header>
 
+      {pending && <p className="dl-card-sub" role="status">
+        {cached ? 'Showing saved overview. Refreshing files in the background…' : 'Loading file details in the background…'}
+      </p>}
       {/* Row 1: Disk usage + You can free up */}
       <div className="dl-row-flex">
         <section className="dl-card dl-du-card" aria-labelledby="dl-du-h">
           <div className="dl-donut-wrap">
             <svg width="190" height="190" viewBox="0 0 190 190" aria-hidden="true">
               <circle cx="95" cy="95" r="78" fill="none" stroke="var(--dl-ring-track)" strokeWidth="16" />
-              {totalBytes > 0 && (
+              {ringPct > 0 && (
                 <circle
                   cx="95"
                   cy="95"
@@ -98,14 +159,14 @@ export default function OverviewPage({
               )}
             </svg>
             <div className="dl-donut-center">
-              <span className="dl-donut-pct">{totalBytes > 0 ? `${ringPct}%` : '0%'}</span>
-              <span className="dl-donut-sub">{totalBytes > 0 ? 'indexed' : 'scanned'}</span>
+              <span className="dl-donut-pct">{waiting ? '—' : totalBytes > 0 ? ringPct > 0 && ringPct < 1 ? '<1%' : `${Math.round(ringPct)}%` : '0%'}</span>
+              <span className="dl-donut-sub">reclaimable</span>
             </div>
           </div>
 
           <div style={{ flex: '1 1 260px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 18 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <h2 id="dl-du-h">Disk usage</h2>
+              <h2 id="dl-du-h">Scanned storage</h2>
               <p className="dl-card-sub" style={{ fontSize: 14 }}>
                 {loadingData
                   ? 'Loading...'
@@ -133,7 +194,7 @@ export default function OverviewPage({
                 {folderBreakdown.map((seg) => (
                   <span key={seg.name} className="dl-legend-item">
                     <span className="dl-swatch" style={{ background: seg.color }} />
-                    <span>{seg.name}</span>
+                    <span title={seg.name}>{seg.name}</span>
                     <strong style={{ fontWeight: 600, color: 'var(--dl-text)' }}>
                       {formatBytes(seg.bytes)}
                     </strong>
@@ -142,7 +203,7 @@ export default function OverviewPage({
               </div>
             ) : (
               <p className="dl-card-sub" style={{ fontSize: 13 }}>
-                Folder breakdown will appear after your first completed scan.
+                {waiting ? message : 'Folder breakdown will appear after your first completed scan.'}
               </p>
             )}
           </div>
@@ -164,11 +225,11 @@ export default function OverviewPage({
             <circle cx="110" cy="110" r="108" />
           </svg>
           <h2 id="dl-rc-h">You can free up</h2>
-          <span className="dl-promo-big">{formatBytes(reclaimableBytes)}</span>
+          <span className="dl-promo-big">{waiting ? '—' : formatBytes(reclaimableBytes)}</span>
           <p>
-            {duplicateGroups.length === 0
-              ? 'No duplicate file groups detected yet. Run a scan to identify identical files.'
-              : `${duplicateGroups.length} group${duplicateGroups.length === 1 ? '' : 's'} of identical files were found. Keep one copy of each and move the rest to Trash.`}
+            {waiting ? message : groupCount === 0
+              ? 'No duplicates found in this scan.'
+              : `${groupCount} group${groupCount === 1 ? '' : 's'} of identical files. Keep one copy of each and move the rest to Trash.`}
           </p>
           <button type="button" className="dl-promo-btn" onClick={() => onNavigate('duplicates')}>
             Review duplicates
@@ -183,13 +244,13 @@ export default function OverviewPage({
             <h2 id="dl-ft-h">Space by file type</h2>
             <span className="dl-card-sub">Shows what kind of files fill your disk</span>
           </div>
-          {results.length === 0 ? (
+          {waiting ? <div className="dl-empty">{message}</div> : totalFiles === 0 ? (
             <div className="dl-empty">
               File type breakdown will appear after your first completed scan.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {fileTypeBreakdown.map((item) => (
+              {fileTypeBreakdown.filter(item => item.bytes > 0).map((item) => (
                 <div key={item.name} className="dl-ft-row">
                   <span className="dl-ft-name">{item.name}</span>
                   <div className="dl-bar">
@@ -210,9 +271,9 @@ export default function OverviewPage({
             <span className="dl-card-sub">Files go to Trash, never deleted for good.</span>
           </div>
 
-          {duplicateGroups.length === 0 ? (
+          {pending || detailError ? <div className="dl-empty">{message}</div> : duplicateGroups.length === 0 ? (
             <div className="dl-empty">
-              No duplicate groups found yet. Pair your Local Agent and run a scan to detect duplicates.
+              No duplicate groups found in this scan.
             </div>
           ) : (
             <>
@@ -230,7 +291,7 @@ export default function OverviewPage({
                         {g.copies} copies · {formatBytes(g.sizeBytes)} each
                       </span>
                     </div>
-                    <span style={{ fontSize: 14, fontWeight: 700, color: '#F97316', whiteSpace: 'nowrap' }}>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--focus)', whiteSpace: 'nowrap' }}>
                       {formatBytes(g.reclaimableBytes)}
                     </span>
                   </div>
@@ -247,7 +308,7 @@ export default function OverviewPage({
               <button
                 type="button"
                 onClick={() => onNavigate('duplicates')}
-                style={{ background: 'none', border: 0, padding: '4px 0', color: '#F97316', fontSize: 14, fontWeight: 600, alignSelf: 'flex-start' }}
+                style={{ background: 'none', border: 0, padding: '4px 0', color: 'var(--focus)', fontSize: 14, fontWeight: 600, alignSelf: 'flex-start' }}
               >
                 See all {duplicateGroups.length} group{duplicateGroups.length === 1 ? '' : 's'}
               </button>
@@ -260,7 +321,12 @@ export default function OverviewPage({
       <div className="dl-row-flex">
         <section className="dl-card" style={{ flex: '3 1 540px' }} aria-labelledby="dl-lf-h">
           <h2 id="dl-lf-h">Largest files</h2>
-          {filteredFiles.length === 0 ? (
+          <label className="dl-srch">
+            <SearchIcon size={18} stroke="currentColor" />
+            <input disabled={pending || Boolean(detailError)} type="search" aria-label="Search scanned files and folders" placeholder="Search scanned files and folders"
+              value={searchQuery} onChange={e => onSearch(e.target.value)} />
+          </label>
+          {pending || detailError ? <div className="dl-empty">{message}</div> : filteredFiles.length === 0 ? (
             <div className="dl-empty">
               {searchQuery
                 ? `No files match "${searchQuery}".`
@@ -268,14 +334,14 @@ export default function OverviewPage({
             </div>
           ) : (
             <div className="dl-tbw">
-              <table className="dl-tb" style={{ minWidth: 560 }}>
+              <table className="dl-tb dl-files">
                 <thead>
                   <tr>
                     <th scope="col">Name</th>
                     <th scope="col">Folder</th>
                     <th scope="col">Modified</th>
                     <th scope="col" className="r">Size</th>
-                    <th scope="col" style={{ width: '18%' }}>Share</th>
+                    <th scope="col" style={{ width: '18%' }}>Relative size</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -284,18 +350,18 @@ export default function OverviewPage({
                     const share = Math.round((size / largestFileSize) * 100);
                     return (
                       <tr key={f.id || f.path || idx}>
-                        <td>
+                        <td data-label="Name">
                           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                             <span className="dl-ext">{getExtension(f)}</span>
-                            <span>{f.name || f.path}</span>
+                            <span title={f.path}>{f.name || f.path}</span>
                           </div>
                         </td>
-                        <td>{getFolderName(f.path)}</td>
-                        <td>{formatEpochDate(f.lastModifiedEpoch ?? f.lastModified)}</td>
-                        <td className="r" style={{ color: 'var(--dl-text)', fontWeight: 600 }}>
+                        <td data-label="Folder">{getFolderName(f.path)}</td>
+                        <td data-label="Modified">{formatEpochDate(f.lastModifiedEpoch ?? f.lastModified)}</td>
+                        <td data-label="Size" className="r" style={{ color: 'var(--dl-text)', fontWeight: 600 }}>
                           {formatBytes(size)}
                         </td>
-                        <td>
+                        <td data-label="Relative size">
                           <div className="dl-bar" style={{ height: 8 }}>
                             <div className="dl-bar-fill" style={{ width: `${share}%` }} />
                           </div>

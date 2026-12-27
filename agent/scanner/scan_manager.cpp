@@ -1,3 +1,4 @@
+#include "../reporting/upload_queue.h"
 #include "../common/declarations.cpp"
 
 #include <iostream>
@@ -8,6 +9,15 @@
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <nlohmann/json.hpp>
 
 namespace disklens::scanner {
@@ -50,15 +60,17 @@ json defaultSkipPaths() {
 #else
     skips = json::array({"/proc", "/sys", "/dev"});
 #endif
+    skips.push_back((std::filesystem::path(utility::getAppHome()) / "data").u8string());
     return skips;
 }
 
-size_t streamAllResultsToBackend(const string& jobId,
+bool streamAllResultsToBackend(const string& jobId, size_t& totalUploaded,
                                  uint64_t& filesScanned,
-                                 uint64_t& bytesScanned) {
-    constexpr size_t kPageSize = 500;
-    size_t offset = 0;
-    size_t totalUploaded = 0;
+                                 uint64_t& bytesScanned, bool live = false) try {
+    constexpr size_t kPageSize = 5000;
+    size_t offset = uploads::queued(jobId);
+    const size_t liveStart = offset;
+    totalUploaded = offset;
 
     for (;;) {
         json req = {
@@ -68,14 +80,15 @@ size_t streamAllResultsToBackend(const string& jobId,
         };
         string resultsResp;
         if (!exchangeScanData("RESULTS", req.dump(), resultsResp)) {
-            break;
+            return false;
         }
         bool hasMore = false;
+        size_t total = 0;
         vector<string> batch;
         try {
             json parsed = json::parse(resultsResp);
             if (parsed.value("status", "") != "ok") {
-                break;
+                return false;
             }
             if (parsed.contains("filesScanned") && parsed["filesScanned"].is_number_unsigned()) {
                 filesScanned = parsed["filesScanned"].get<uint64_t>();
@@ -88,22 +101,26 @@ size_t streamAllResultsToBackend(const string& jobId,
                     batch.push_back(rec.dump());
                 }
             }
-            hasMore = parsed.value("hasMore", false);
+            hasMore = parsed.at("hasMore").get<bool>();
+            total = parsed.at("totalRecords").get<size_t>();
+            if (!parsed.at("records").is_array() || parsed.at("offset") != offset ||
+                parsed.at("jobId") != jobId || offset + batch.size() > total ||
+                hasMore != (offset + batch.size() < total) || (batch.empty() && hasMore)) return false;
         } catch (...) {
-            break;
+            return false;
         }
 
         if (!batch.empty()) {
-            reporting::reportResults(jobId, batch);
+            if (!uploads::append(jobId, batch, offset)) return false;
             totalUploaded += batch.size();
+            if (live && (totalUploaded >= 15000 + liveStart || total - totalUploaded < kPageSize)) return true;
         }
-        if (!hasMore || batch.empty()) {
-            break;
-        }
+        if (!hasMore) return true;
         offset += batch.size();
     }
-
-    return totalUploaded;
+} catch (const exception&) {
+    logger::logError("Cannot persist scanner page");
+    return false;
 }
 
 }  // namespace
@@ -124,19 +141,52 @@ bool initializeScanner(const string& scannerExecutablePath) {
         logger::logSecurityEvent("scan_manager: scannerExecutablePath does not match AgentConfig::scannerPath");
         return false;
     }
-    if (!security::verifyExecutable(cfg.scannerPath, cfg.scannerSha256)) {
-        json errOut = {
-            {"module", "scan_manager"},
-            {"action", "initializeScanner"},
-            {"status", "error"},
-            {"message", "Scanner executable verification failed"}
-        };
-        cerr << errOut.dump() << endl;
-        return false;
+    string resolvedPath = cfg.scannerPath;
+    if (!security::verifyExecutable(resolvedPath, cfg.scannerSha256)) {
+        // If configured scannerPath is missing (e.g. agent folder was moved),
+        // try disklens-scanner in the same directory as the running agent executable.
+        error_code ec;
+        if (!filesystem::exists(resolvedPath, ec)) {
+            filesystem::path exeDir;
+#ifdef _WIN32
+            wchar_t buf[MAX_PATH] = {0};
+            if (GetModuleFileNameW(nullptr, buf, MAX_PATH) > 0) {
+                exeDir = filesystem::path(buf).parent_path();
+            }
+            const filesystem::path candidate = exeDir / "disklens-scanner.exe";
+#else
+            error_code lec;
+            const auto selfExe = filesystem::read_symlink("/proc/self/exe", lec);
+            const filesystem::path candidate = (!lec ? selfExe.parent_path() : filesystem::current_path()) / "disklens-scanner";
+#endif
+            if (!candidate.empty() && filesystem::exists(candidate, ec) &&
+                security::verifyExecutable(candidate.string(), cfg.scannerSha256)) {
+                resolvedPath = candidate.string();
+                logger::logInfo("scan_manager: using sibling scanner executable: " + resolvedPath);
+            } else {
+                json errOut = {
+                    {"module", "scan_manager"},
+                    {"action", "initializeScanner"},
+                    {"status", "error"},
+                    {"message", "Scanner executable verification failed"}
+                };
+                cerr << errOut.dump() << endl;
+                return false;
+            }
+        } else {
+            json errOut = {
+                {"module", "scan_manager"},
+                {"action", "initializeScanner"},
+                {"status", "error"},
+                {"message", "Scanner executable verification failed"}
+            };
+            cerr << errOut.dump() << endl;
+            return false;
+        }
     }
 
     string bridgeResponse;
-    if (!exchangeScanData("INIT", scannerExecutablePath, bridgeResponse)) {
+    if (!exchangeScanData("INIT", resolvedPath, bridgeResponse)) {
         return false;
     }
 
@@ -151,14 +201,14 @@ bool initializeScanner(const string& scannerExecutablePath) {
 
     lock_guard<mutex> lock(scanManagerMutex);
     scanState.initialized = true;
-    scanState.executablePath = scannerExecutablePath;
+    scanState.executablePath = resolvedPath;
     scanState.lastProgress = 0;
 
     json okOut = {
         {"module", "scan_manager"},
         {"action", "initializeScanner"},
         {"status", "initialized"},
-        {"executablePath", scannerExecutablePath}
+        {"executablePath", resolvedPath}
     };
     cout << okOut.dump() << endl;
     return true;
@@ -213,6 +263,7 @@ bool startScan(const string& jobId,
         {"includeHidden", includeHidden},
         {"hashDuplicates", hashDuplicates},
         {"ignorePackages", ignorePackages},
+        {"streamResults", true},
         {"skipPaths", defaultSkipPaths()}
     };
 
@@ -351,7 +402,8 @@ bool stopAndCollectResults(const string& jobId) {
         }
     }
 
-    const size_t uploaded = streamAllResultsToBackend(jobId, filesScanned, bytesScanned);
+    size_t uploaded = 0;
+    const bool saved = streamAllResultsToBackend(jobId, uploaded, filesScanned, bytesScanned);
 
     {
         lock_guard<mutex> lock(scanManagerMutex);
@@ -375,7 +427,7 @@ bool stopAndCollectResults(const string& jobId) {
     progressUpdate.percent = clamp(lastPct, 0, 99);
     reporting::updateScanProgress(progressUpdate);
     reporting::reportProgress("");
-    reporting::reportCompleted(jobId, "cancelled");
+    if (!saved || !uploads::pump(jobId, filesScanned, bytesScanned, "cancelled")) return false;
     cout << "[SCAN] Stopped by user - uploaded " << uploaded
          << " partial file record(s) for job " << jobId << endl;
     return true;
@@ -390,6 +442,7 @@ int getProgress(const string& jobId) {
     string completedJobId;
     bool shouldStopProcess = false;
     int progressToReturn = -1;
+    size_t ready = 0;
     uint64_t filesScanned = 0;
     uint64_t bytesScanned = 0;
     bool shouldForwardProgress = false;
@@ -433,6 +486,7 @@ int getProgress(const string& jobId) {
                     try {
                         json parsed = json::parse(resp);
                         if (parsed.value("status", "") == "ok" && parsed.contains("progress")) {
+                            ready = parsed.value("totalRecords",size_t{0});
                             const int reportedPct = parsed["progress"].get<int>();
                             if (parsed.contains("filesScanned") && parsed["filesScanned"].is_number_unsigned()) {
                                 scanState.lastFilesScanned = parsed["filesScanned"].get<uint64_t>();
@@ -474,21 +528,26 @@ int getProgress(const string& jobId) {
     }
 
     if (!completedJobId.empty()) {
-        streamAllResultsToBackend(completedJobId, filesScanned, bytesScanned);
+        size_t uploaded = 0;
+        const bool sent = streamAllResultsToBackend(completedJobId, uploaded, filesScanned, bytesScanned);
         string stopResp;
         exchangeScanData("STOP", completedJobId, stopResp);
         if (shouldStopProcess) {
             terminateScanner();
         }
-        ScanProgress progressUpdate;
-        progressUpdate.jobId = completedJobId;
-        progressUpdate.filesScanned = filesScanned;
-        progressUpdate.bytesScanned = bytesScanned;
-        progressUpdate.percent = 100;
-        reporting::updateScanProgress(progressUpdate);
-        reporting::reportProgress("");
-        reporting::reportCompleted(completedJobId, "completed");
-        return 100;
+        if (!sent) {
+            reporting::reportError(completedJobId, "Result upload failed after " + to_string(uploaded) + " confirmed records", "");
+            reporting::reportCompleted(completedJobId, "failed");
+            return -1;
+        }
+        try {
+            if (uploads::pump(completedJobId, filesScanned, bytesScanned, "completed")) return 100;
+            logger::logWarning("Upload pending; retrying from local queue");
+        } catch (const exception& e) {
+            logger::logError(e.what());
+            reporting::reportCompleted(completedJobId,"failed");
+        }
+        return -1;
     }
 
     if (shouldForwardProgress && progressToReturn >= 0) {
@@ -497,6 +556,11 @@ int getProgress(const string& jobId) {
         progressUpdate.filesScanned = filesScanned;
         progressUpdate.bytesScanned = bytesScanned;
         progressUpdate.percent = progressToReturn;
+        if (ready >= 5000 && ready >= uploads::queued(jobId)+5000) {
+            size_t buffered = 0;
+            if (streamAllResultsToBackend(jobId,buffered,filesScanned,bytesScanned,true))
+                uploads::pump(jobId,filesScanned,bytesScanned);
+        }
         reporting::updateScanProgress(progressUpdate);
         reporting::reportProgress("");
     }
