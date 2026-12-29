@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Dialog } from './Feedback';
 import { setPersistence } from '../lib/sessionStorage';
 import { supabase } from '../lib/supabase';
-import { DiskLensLogo, ThemeSwitch } from './Icons';
+import { DiskLensLogo } from './Icons';
 import '../styles/login-split.css';
 
 function MailIcon() {
@@ -80,110 +80,125 @@ function InfoIcon() {
   );
 }
 
-function CpuIcon() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="5" y="5" width="14" height="14" rx="2" />
-      <rect x="9.5" y="9.5" width="5" height="5" rx="1" />
-      <path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
-    </svg>
-  );
-}
-
-function MetaIcon() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-      <line x1="9" y1="7" x2="15" y2="7" />
-      <line x1="9" y1="11" x2="13" y2="11" />
-    </svg>
-  );
-}
-
-function ShieldIcon() {
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-      <path d="m9 12 2 2 4-4" />
-    </svg>
-  );
-}
-
 function HeroGraphic() {
   return (
     <div className="auth-hero" aria-hidden="true">
       <svg viewBox="0 0 360 360" fill="none">
         <defs>
-          <linearGradient id="dl-sweep-grad" x1="0" y1="0" x2="360" y2="360" gradientUnits="userSpaceOnUse">
-            <stop offset="0" stopColor="#F97316" stopOpacity="0" />
-            <stop offset="0.5" stopColor="#FB923C" />
-            <stop offset="1" stopColor="#F97316" stopOpacity="0" />
+          <linearGradient id="dl-sweep-grad" x1="68" y1="180" x2="180" y2="68" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stopColor="var(--action)" stopOpacity="0" />
+            <stop offset=".65" stopColor="var(--action)" />
+            <stop offset="1" stopColor="var(--lens-highlight)" />
           </linearGradient>
+          <linearGradient id="dl-scan-beam" gradientUnits="userSpaceOnUse" x1="88" y1="90" x2="180" y2="90">
+            <stop stopColor="var(--action)" stopOpacity="0" />
+            <stop offset="1" stopColor="var(--action)" stopOpacity=".22" />
+          </linearGradient>
+          <radialGradient id="dl-scanner-light">
+            <stop stopColor="var(--lens-highlight)" />
+            <stop offset=".3" stopColor="var(--action)" stopOpacity=".55" />
+            <stop offset="1" stopColor="var(--action)" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id="dl-lens-ring" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="var(--lens-highlight)" />
+            <stop offset="0.5" stopColor="var(--action)" />
+            <stop offset="1" stopColor="var(--action-hover)" />
+          </linearGradient>
+          <radialGradient id="dl-lens-surface" cx="0.32" cy="0.22" r="0.85">
+            <stop offset="0" stopColor="#26334A" />
+            <stop offset="1" stopColor="#101A2E" />
+          </radialGradient>
           <radialGradient id="dl-lens-glow" cx="0.5" cy="0.5" r="0.5">
-            <stop offset="0" stopColor="#F97316" stopOpacity="0.32" />
-            <stop offset="1" stopColor="#F97316" stopOpacity="0" />
+            <stop offset="0" stopColor="var(--action)" stopOpacity="0.32" />
+            <stop offset="1" stopColor="var(--action)" stopOpacity="0" />
           </radialGradient>
         </defs>
 
         <circle cx="180" cy="180" r="150" stroke="rgba(148,163,184,0.14)" strokeWidth="1" />
-        <circle cx="180" cy="180" r="140" stroke="rgba(148,163,184,0.22)" strokeWidth="1.5" />
+        <circle cx="180" cy="180" r="140" stroke="#93A8C6" opacity=".36" strokeWidth="5" pathLength="120" strokeDasharray=".14 .86" />
+        <circle cx="180" cy="180" r="112" stroke="var(--action)" opacity=".18" />
         <circle cx="180" cy="180" r="96" stroke="rgba(148,163,184,0.14)" strokeWidth="1" />
-        <circle cx="180" cy="180" r="84" stroke="rgba(249,115,22,0.28)" strokeWidth="1.5" strokeDasharray="3 9" strokeLinecap="round" />
+        <circle cx="180" cy="180" r="84" stroke="rgba(204, 76, 12,0.28)" strokeWidth="1.5" strokeDasharray="3 9" strokeLinecap="round" />
 
         <g className="auth-sweep">
-          <circle
-            cx="180"
-            cy="180"
-            r="112"
-            stroke="url(#dl-sweep-grad)"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeDasharray="90 613"
-          />
-          <circle cx="180" cy="68" r="9" fill="#F97316" opacity="0.25" />
-          <circle cx="180" cy="68" r="4.5" fill="#FB923C" />
+          <path d="M180 180 L68 180 A112 112 0 0 1 180 68 Z" fill="url(#dl-scan-beam)" />
+          <path d="M68 180 A112 112 0 0 1 180 68" stroke="url(#dl-sweep-grad)" strokeWidth="3" />
+          <path d="M180 116 V68" stroke="var(--lens-highlight)" opacity=".75" />
+          <circle cx="180" cy="68" r="22" fill="url(#dl-scanner-light)" />
+          <circle cx="180" cy="68" r="4.5" fill="#FFF1D6" stroke="var(--action)" strokeWidth="2" />
         </g>
 
+        {[0, 90, 180, 270].map(angle => (
+          <g key={angle} transform={`rotate(${angle} 180 180)`}>
+            <g className="auth-scan-marker" style={{ '--phase': angle / 360 }}>
+              <circle cx="180" cy="40" r="13" fill="url(#dl-scanner-light)" />
+              <path d="M180 34 V46" stroke="var(--lens-highlight)" strokeWidth="3" strokeLinecap="round" />
+            </g>
+          </g>
+        ))}
+
+        <g className="auth-scan-waves" stroke="var(--action)" fill="none">
+          <circle className="auth-scan-wave" cx="180" cy="180" r="64" strokeWidth="1.8" />
+          <circle className="auth-scan-wave auth-scan-wave--second" cx="180" cy="180" r="64" strokeWidth="1.8" />
+          <circle className="auth-scan-wave auth-scan-wave--third" cx="180" cy="180" r="64" strokeWidth="1.8" />
+        </g>
         <circle className="auth-pulse" cx="180" cy="180" r="78" fill="url(#dl-lens-glow)" />
 
-        <circle cx="180" cy="180" r="64" fill="rgba(249,115,22,0.08)" stroke="#F97316" strokeWidth="3" />
-        <circle cx="180" cy="180" r="52" fill="#101A2E" stroke="rgba(148,163,184,0.16)" strokeWidth="1" />
+        <circle cx="180" cy="180" r="64" fill="rgba(204, 76, 12,0.08)" stroke="url(#dl-lens-ring)" strokeWidth="2.5" />
+        <circle cx="180" cy="180" r="52" fill="url(#dl-lens-surface)" stroke="rgba(148,163,184,0.16)" strokeWidth="1" />
         <g transform="translate(180 180) scale(3) translate(-18 -18)">
-          <circle cx="16.5" cy="16.5" r="8.5" fill="none" stroke="rgba(249,115,22,0.45)" strokeWidth="2.1" />
-          <path d="M16.5 8A8.5 8.5 0 0 1 25 16.5" fill="none" stroke="#FB923C" strokeWidth="2.1" strokeLinecap="round" />
-          <circle cx="16.5" cy="16.5" r="3" fill="#FDBA74" />
-          <path d="M22.5 22.5L27.5 27.5" stroke="#FB923C" strokeWidth="2.6" strokeLinecap="round" />
+          <circle cx="16.5" cy="16.5" r="8.5" fill="none" stroke="rgba(204, 76, 12,0.45)" strokeWidth="2.1" />
+          <path d="M16.5 8A8.5 8.5 0 0 1 25 16.5" fill="none" stroke="var(--action)" strokeWidth="2.1" strokeLinecap="round" />
+          <circle cx="16.5" cy="16.5" r="3" fill="var(--lens-highlight)" />
+          <path d="M22.5 22.5L27.5 27.5" stroke="var(--action)" strokeWidth="2.6" strokeLinecap="round" />
         </g>
       </svg>
 
+      <div className="auth-file-row">
       <div className="auth-chip auth-chip--mp4">
-        <span className="auth-chip-ic">MP4</span>
+        <span className="auth-chip-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
+            <rect x="2.5" y="4.5" width="19" height="15" rx="4" /><path d="M10 8.5 16 12l-6 3.5Z" fill="currentColor" stroke="none" />
+          </svg>
+        </span>
         <span>
           vacation.mp4
           <small>2.4 GB</small>
         </span>
       </div>
-      <div className="auth-chip auth-chip--zip">
-        <span className="auth-chip-ic">ZIP</span>
+      <div className="auth-chip auth-chip--duplicate">
+        <span className="auth-chip-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
+            <rect x="2.5" y="4.5" width="19" height="15" rx="4" /><path d="M10 8.5 16 12l-6 3.5Z" fill="currentColor" stroke="none" />
+          </svg>
+        </span>
         <span>
-          backups.zip
-          <small>890 MB</small>
+          vacation.mp4
+          <small className="auth-match-label">2.4 GB · Duplicate</small>
         </span>
       </div>
       <div className="auth-chip auth-chip--png">
-        <span className="auth-chip-ic">PNG</span>
+        <span className="auth-chip-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
+            <rect x="3" y="3" width="18" height="18" rx="4" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="m4 17 4-4 3 3 5-6 5 6" />
+          </svg>
+        </span>
         <span>
           logo-final.png
           <small>12 KB</small>
         </span>
       </div>
       <div className="auth-chip auth-chip--iso">
-        <span className="auth-chip-ic">ISO</span>
+        <span className="auth-chip-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
+            <circle cx="12" cy="12" r="9.5" /><circle cx="12" cy="12" r="2.5" /><path d="M6 11a6 6 0 0 1 5-5m7 7a6 6 0 0 1-5 5" />
+          </svg>
+        </span>
         <span>
           ubuntu.iso
           <small>4.1 GB</small>
         </span>
+      </div>
       </div>
     </div>
   );
@@ -285,7 +300,7 @@ function passwordStrength(pw) {
   return { score: 3, label: 'Strong' };
 }
 
-export default function LoginPage({ initialError = '', onSuccess, dark, onToggleTheme }) {
+export default function LoginPage({ initialError = '', onSuccess }) {
   const [mode, setMode] = useState('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -461,48 +476,17 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
         <aside className="auth-brand">
           <div className="auth-brand-bg" aria-hidden="true" />
 
-          <header className="auth-brand-head">
-            <DiskLensLogo size={32} id="dlAuthBrandLogo" />
-            <span className="auth-brand-name">DiskLens</span>
-          </header>
-
           <div className="auth-brand-body">
-            <h1 className="auth-brand-title">
-              See what&apos;s really
-              <br />
-              on your <span className="auth-accent-word">disk.</span>
-            </h1>
+            <h2 className="auth-brand-title">
+              <span className="auth-title-line">Find duplicates.</span>
+              <span className="auth-title-line auth-accent-word">Free up space.</span>
+            </h2>
             <p className="auth-brand-sub">
-              Scan locally, find duplicates, and reclaim space — without your files ever leaving your
-              computer.
+              Discover what takes up your storage and review duplicate files securely on your computer.
             </p>
             <HeroGraphic />
-            <div className="auth-feats">
-              <div className="auth-feat">
-                <span className="auth-feat-ic">
-                  <CpuIcon />
-                </span>
-                <strong>Local-first C++ Agent</strong>
-                <span>Scans run on your own machine.</span>
-              </div>
-              <div className="auth-feat">
-                <span className="auth-feat-ic">
-                  <MetaIcon />
-                </span>
-                <strong>Metadata-only sync</strong>
-                <span>Only file metadata leaves your device.</span>
-              </div>
-              <div className="auth-feat">
-                <span className="auth-feat-ic">
-                  <ShieldIcon />
-                </span>
-                <strong>Encrypted per-account</strong>
-                <span>Every account stays fully isolated.</span>
-              </div>
-            </div>
+            <p className="auth-brand-privacy">Your files stay on your device.</p>
           </div>
-
-          <footer className="auth-brand-foot">DiskLens · Storage Analytics &amp; Deduplication</footer>
         </aside>
 
         <main className="auth-main">
@@ -513,7 +497,6 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
               </span>
               DiskLens
             </span>
-            <ThemeSwitch dark={dark} onToggle={onToggleTheme} />
           </div>
 
           <div className="auth-form-wrap">
@@ -553,7 +536,6 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
               <form className="auth-form" key={mode} onSubmit={handleSubmit} noValidate>
                 {mode === 'signup' && (
                   <div className="auth-field">
-                    <label htmlFor="dl-name">Full name</label>
                     <div className={`auth-input-wrap${fieldErrors.name ? ' auth-input-wrap--invalid' : ''}`}>
                       <span className="auth-input-icon">
                         <UserIcon />
@@ -570,8 +552,9 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
                           clearFieldError('name');
                         }}
                         aria-invalid={Boolean(fieldErrors.name)}
-                        placeholder="Your full name"
+                        placeholder=" "
                       />
+                      <label className="auth-floating" htmlFor="dl-name">Full name</label>
                     </div>
                     {fieldErrors.name && (
                       <span className="auth-field-err" role="alert">
@@ -583,7 +566,6 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
                 )}
 
                 <div className="auth-field">
-                  <label htmlFor="dl-email">Email</label>
                   <div className={`auth-input-wrap${fieldErrors.email ? ' auth-input-wrap--invalid' : ''}`}>
                     <span className="auth-input-icon">
                       <MailIcon />
@@ -601,8 +583,9 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
                         clearFieldError('email');
                       }}
                       aria-invalid={Boolean(fieldErrors.email)}
-                      placeholder="you@example.com"
+                      placeholder=" "
                     />
+                    <label className="auth-floating" htmlFor="dl-email">Email</label>
                   </div>
                   {fieldErrors.email && (
                     <span className="auth-field-err" role="alert">
@@ -613,21 +596,6 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
                 </div>
 
                 <div className="auth-field">
-                  <div className="auth-field-row">
-                    <label htmlFor="dl-password">
-                      {mode === 'signup' ? 'Choose password' : 'Password'}
-                    </label>
-                    {mode === 'login' && (
-                      <button
-                        type="button"
-                        className="auth-forgot"
-                        disabled={loading}
-                        onClick={() => { setResetError(''); setResetOpen(true); }}
-                      >
-                        Forgot password?
-                      </button>
-                    )}
-                  </div>
                   <div className={`auth-input-wrap${fieldErrors.password ? ' auth-input-wrap--invalid' : ''}`}>
                     <span className="auth-input-icon">
                       <LockIcon />
@@ -649,8 +617,9 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
                       onKeyUp={(e) => handleCapsKey(e, setCapsOn)}
                       onBlur={() => setCapsOn(false)}
                       aria-invalid={Boolean(fieldErrors.password)}
-                      placeholder={mode === 'signup' ? 'Create a password' : 'Enter your password'}
+                      placeholder=" "
                     />
+                    <label className="auth-floating" htmlFor="dl-password">Password</label>
                     <button
                       type="button"
                       className="auth-eye-btn"
@@ -686,7 +655,6 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
 
                 {mode === 'signup' && (
                   <div className="auth-field">
-                    <label htmlFor="dl-confirm">Confirm password</label>
                     <div className={`auth-input-wrap${fieldErrors.confirmPass ? ' auth-input-wrap--invalid' : ''}`}>
                       <span className="auth-input-icon">
                         <LockIcon />
@@ -707,8 +675,9 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
                         onKeyUp={(e) => handleCapsKey(e, setCapsOnConfirm)}
                         onBlur={() => setCapsOnConfirm(false)}
                         aria-invalid={Boolean(fieldErrors.confirmPass)}
-                        placeholder="Re-enter your password"
+                        placeholder=" "
                       />
+                      <label className="auth-floating" htmlFor="dl-confirm">Confirm password</label>
                       <button
                         type="button"
                         className="auth-eye-btn"
@@ -742,6 +711,16 @@ export default function LoginPage({ initialError = '', onSuccess, dark, onToggle
                     />
                     Keep this device signed in
                   </label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      className="auth-forgot"
+                      disabled={loading}
+                      onClick={() => { setResetError(''); setResetOpen(true); }}
+                    >
+                      Forgot password?
+                    </button>
+                  )}
                 </div>
 
                 {mode === 'signup' && (

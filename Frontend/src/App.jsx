@@ -95,8 +95,6 @@ export default function App() {
           window.history.replaceState(null, '', '/dashboard');
           setUser(u);
         }}
-        dark={dark}
-        onToggleTheme={() => setDark((d) => !d)}
       />
     );
   }
