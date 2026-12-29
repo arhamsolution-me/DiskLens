@@ -92,7 +92,8 @@ function HeroGraphic() {
           </linearGradient>
           <linearGradient id="dl-scan-beam" gradientUnits="userSpaceOnUse" x1="88" y1="90" x2="180" y2="90">
             <stop stopColor="var(--action)" stopOpacity="0" />
-            <stop offset="1" stopColor="var(--action)" stopOpacity=".22" />
+            <stop offset=".72" stopColor="var(--action)" stopOpacity=".16" />
+            <stop offset="1" stopColor="#ff944c" stopOpacity=".46" />
           </linearGradient>
           <radialGradient id="dl-scanner-light">
             <stop stopColor="var(--lens-highlight)" />
@@ -105,16 +106,24 @@ function HeroGraphic() {
             <stop offset="1" stopColor="var(--action-hover)" />
           </linearGradient>
           <radialGradient id="dl-lens-surface" cx="0.32" cy="0.22" r="0.85">
-            <stop offset="0" stopColor="#26334A" />
-            <stop offset="1" stopColor="#101A2E" />
+            <stop stopColor="#35455d" />
+            <stop offset=".64" stopColor="#172135" />
+            <stop offset="1" stopColor="#080f1c" />
           </radialGradient>
+          <linearGradient id="dl-glass" x2="0" y2="1">
+            <stop stopColor="#fff" stopOpacity=".24" />
+            <stop offset="1" stopColor="#fff" stopOpacity="0" />
+          </linearGradient>
           <radialGradient id="dl-lens-glow" cx="0.5" cy="0.5" r="0.5">
             <stop offset="0" stopColor="var(--action)" stopOpacity="0.32" />
             <stop offset="1" stopColor="var(--action)" stopOpacity="0" />
           </radialGradient>
         </defs>
 
-        <circle cx="180" cy="180" r="150" stroke="rgba(148,163,184,0.14)" strokeWidth="1" />
+        <circle cx="180" cy="180" r="178" fill="url(#dl-lens-glow)" opacity=".42" />
+        <circle cx="180" cy="180" r="150" fill="#0b1220" fillOpacity=".54" stroke="#94a3b8" strokeOpacity=".18" />
+        <circle className="auth-orbit" cx="180" cy="180" r="150" pathLength="360"
+          stroke="url(#dl-lens-ring)" strokeWidth="2" strokeDasharray="34 6 4 76" strokeLinecap="round" />
         <circle cx="180" cy="180" r="140" stroke="#93A8C6" opacity=".36" strokeWidth="5" pathLength="120" strokeDasharray=".14 .86" />
         <circle cx="180" cy="180" r="112" stroke="var(--action)" opacity=".18" />
         <circle cx="180" cy="180" r="96" stroke="rgba(148,163,184,0.14)" strokeWidth="1" />
@@ -123,10 +132,21 @@ function HeroGraphic() {
         <g className="auth-sweep">
           <path d="M180 180 L68 180 A112 112 0 0 1 180 68 Z" fill="url(#dl-scan-beam)" />
           <path d="M68 180 A112 112 0 0 1 180 68" stroke="url(#dl-sweep-grad)" strokeWidth="3" />
-          <path d="M180 116 V68" stroke="var(--lens-highlight)" opacity=".75" />
-          <circle cx="180" cy="68" r="22" fill="url(#dl-scanner-light)" />
+          <path d="M180 116 V68" stroke="#ffd4af" strokeWidth="1.5" />
+          <circle cx="180" cy="68" r="28" fill="url(#dl-scanner-light)" />
           <circle cx="180" cy="68" r="4.5" fill="#FFF1D6" stroke="var(--action)" strokeWidth="2" />
         </g>
+
+        {['mp4', 'duplicate', 'png', 'iso'].map((type, index) => (
+          <g key={type} transform={`rotate(${45 + index * 90} 180 180)`}>
+            <g className={`auth-scan-target auth-chip--${type}`}>
+              <path d="M139 61 A126 126 0 0 1 221 61" stroke="var(--file-color)" strokeWidth="2.5" strokeLinecap="round" />
+              <circle cx="180" cy="89" r="11" fill="var(--file-color)" opacity=".2" />
+              <circle className="auth-target-ring" cx="180" cy="89" r="5" stroke="var(--file-color)" />
+              <circle cx="180" cy="89" r="4" fill="var(--file-color)" />
+            </g>
+          </g>
+        ))}
 
         {[0, 90, 180, 270].map(angle => (
           <g key={angle} transform={`rotate(${angle} 180 180)`}>
@@ -142,16 +162,18 @@ function HeroGraphic() {
           <circle className="auth-scan-wave auth-scan-wave--second" cx="180" cy="180" r="64" strokeWidth="1.8" />
           <circle className="auth-scan-wave auth-scan-wave--third" cx="180" cy="180" r="64" strokeWidth="1.8" />
         </g>
-        <circle className="auth-pulse" cx="180" cy="180" r="78" fill="url(#dl-lens-glow)" />
+        <circle className="auth-pulse" cx="180" cy="180" r="102" fill="url(#dl-lens-glow)" />
 
         <circle cx="180" cy="180" r="64" fill="rgba(204, 76, 12,0.08)" stroke="url(#dl-lens-ring)" strokeWidth="2.5" />
         <circle cx="180" cy="180" r="52" fill="url(#dl-lens-surface)" stroke="rgba(148,163,184,0.16)" strokeWidth="1" />
         <g transform="translate(180 180) scale(3) translate(-18 -18)">
           <circle cx="16.5" cy="16.5" r="8.5" fill="none" stroke="rgba(204, 76, 12,0.45)" strokeWidth="2.1" />
-          <path d="M16.5 8A8.5 8.5 0 0 1 25 16.5" fill="none" stroke="var(--action)" strokeWidth="2.1" strokeLinecap="round" />
-          <circle cx="16.5" cy="16.5" r="3" fill="var(--lens-highlight)" />
+          <path d="M16.5 8A8.5 8.5 0 0 1 25 16.5" fill="none" stroke="url(#dl-lens-ring)" strokeWidth="2.1" strokeLinecap="round" />
+          <circle cx="16.5" cy="16.5" r="6" fill="url(#dl-scanner-light)" />
+          <circle cx="16.5" cy="16.5" r="2.5" fill="#ffca96" />
           <path d="M22.5 22.5L27.5 27.5" stroke="var(--action)" strokeWidth="2.6" strokeLinecap="round" />
         </g>
+        <path d="M132 180a48 48 0 0 1 96 0Q180 152 132 180Z" fill="url(#dl-glass)" />
       </svg>
 
       <div className="auth-file-row">
@@ -482,10 +504,16 @@ export default function LoginPage({ initialError = '', onSuccess }) {
               <span className="auth-title-line auth-accent-word">Free up space.</span>
             </h2>
             <p className="auth-brand-sub">
-              Discover what takes up your storage and review duplicate files securely on your computer.
+              See what’s using your space and choose which copies to keep.
             </p>
             <HeroGraphic />
-            <p className="auth-brand-privacy">Your files stay on your device.</p>
+            <p className="auth-brand-privacy">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5Z" />
+                <path d="m8 12 3 3 5-6" />
+              </svg>
+              Your files stay on your device.
+            </p>
           </div>
         </aside>
 

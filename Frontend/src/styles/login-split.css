@@ -114,6 +114,7 @@
 
 .auth-brand-sub {
   margin: 0;
+  text-wrap: balance;
   max-width: 46ch;
   font-size: 15px;
   line-height: 1.65;
@@ -135,14 +136,41 @@
   overflow: visible;
 }
 
-.auth-hero > svg {
+.auth-hero {
   --scan-period: 4.8s;
 }
 
-.auth-sweep {
+.auth-sweep, .auth-orbit {
   transform-box: view-box;
   transform-origin: center;
   animation: auth-rotate var(--scan-period) linear infinite;
+}
+
+.auth-orbit {
+  animation-duration: 36s;
+  animation-direction: reverse;
+}
+
+.auth-brand-privacy svg { color: #a5c1d9; }
+.auth-scan-target {
+  --arrival: calc((var(--phase) - 1) * var(--scan-period));
+  animation: auth-target-hit var(--scan-period) ease-out var(--arrival) infinite;
+}
+
+.auth-target-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: auth-target-expand var(--scan-period) ease-out var(--arrival) infinite;
+}
+
+@keyframes auth-target-hit {
+  0%, 100% { opacity: 1; }
+  24%, 98% { opacity: .16; }
+}
+
+@keyframes auth-target-expand {
+  0% { transform: scale(.75); opacity: 1; }
+  20%, 100% { transform: scale(3); opacity: 0; }
 }
 
 .auth-scan-marker {
@@ -195,7 +223,7 @@
   box-shadow: 0 16px 32px -18px rgba(2, 6, 23, 0.9);
   font-size: 12px;
   color: #e2e8f0;
-  animation: auth-float 7s ease-in-out infinite;
+
 }
 
 .auth-chip-ic {
@@ -218,45 +246,10 @@
   line-height: 1.2;
 }
 
-.auth-chip--mp4 {
-  top: 6%;
-  left: -6%;
-  animation-delay: 0s;
-}
-
-
-.auth-chip--duplicate {
-  top: 6%;
-  right: -6%;
-  animation-delay: 1.6s;
-}
-
-
-.auth-chip--png {
-  bottom: 8%;
-  left: -4%;
-  animation-delay: 3.1s;
-}
-
-
-.auth-chip--iso {
-  bottom: 8%;
-  right: -4%;
-  animation-delay: 4.4s;
-}
-
-
-@keyframes auth-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-9px);
-  }
-}
-
 .auth-brand-privacy {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   margin: 0;
   font-size: 14px;
   color: #a8b6ca;
@@ -287,18 +280,6 @@
 }
 
 
-
-.auth-brand .auth-chip--mp4,
-.auth-brand .auth-chip--duplicate {
-  animation: auth-duplicate-highlight 6s ease-in-out infinite;
-}
-
-.auth-brand .auth-chip--duplicate { animation-delay: .35s; }
-
-@keyframes auth-duplicate-highlight {
-  0%, 100% { transform: translateY(0); box-shadow: 0 0 0 1px transparent; }
-  35%, 60% { transform: translateY(-4px); box-shadow: 0 0 0 1px rgba(204, 76, 12, .65), 0 0 22px rgba(204, 76, 12, .15); }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .auth-scan-wave { animation: none; opacity: 0; }
@@ -1264,6 +1245,9 @@
   .auth-brand-body > *,
   .auth-form-wrap,
   .auth-sweep,
+  .auth-orbit,
+  .auth-scan-target,
+  .auth-target-ring,
   .auth-scan-marker,
   .auth-pulse,
   .auth-chip,
@@ -1343,11 +1327,11 @@
   background-size: 240% 100%;
   background-clip: text;
   -webkit-background-clip: text;
-  animation: auth-title-gradient 3s linear infinite, auth-title-float 3s ease-in-out infinite;
+  animation: auth-title-gradient 4.8s ease-in-out infinite, auth-title-float 4.8s ease-in-out infinite;
 }
 @keyframes auth-title-gradient {
   from { background-position: 100% 50%; }
-  to { background-position: -140% 50%; }
+  to { background-position: 0% 50%; }
 }
 @keyframes auth-title-float {
   0%, 100% { transform: translateY(0); }
@@ -1368,10 +1352,10 @@
   backdrop-filter: none;
   font-weight: 600;
 }
-.auth-file-row .auth-chip { --file-color: #ff995e; }
-.auth-file-row .auth-chip--duplicate { --file-color: #70c9ff; }
-.auth-file-row .auth-chip--png { --file-color: #54e4be; }
-.auth-file-row .auth-chip--iso { --file-color: #b7a0ff; }
+.auth-chip--mp4 { --file-color: #ff995e; --phase: .125; }
+.auth-chip--duplicate { --file-color: #70c9ff; --phase: .375; }
+.auth-chip--png { --file-color: #54e4be; --phase: .625; }
+.auth-chip--iso { --file-color: #b7a0ff; --phase: .875; }
 .auth-file-row .auth-chip-ic {
   width: 36px;
   height: 36px;
@@ -1423,39 +1407,59 @@
   gap: 12px;
 }
 
-.auth-brand .auth-hero > svg { width: min(340px, 84%); height: auto; }
+.auth-brand .auth-hero > svg {
+  width: min(clamp(320px, 45vh, 388px), 82%);
+  height: auto;
+}
 .auth-hero .auth-match-badge { position: static; transform: none; }
 .auth-file-row {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   width: 100%;
-  padding-top: 50px;
+  padding-top: 32px;
 }
 .auth-brand .auth-file-row .auth-chip {
-  position: static;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(165deg, color-mix(in srgb, var(--file-color) 8%, #10192a), #10192a 72%);
   min-width: 0;
   min-height: 76px;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 6px;
-  padding: 9px 5px;
-  --wave-delay: 0s;
-  animation: auth-file-rise 3.2s ease-in-out var(--wave-delay) infinite;
+  gap: 9px;
+  padding: 13px 5px;
+  --wave-delay: calc((var(--phase) - 1.125) * var(--scan-period));
+  animation: auth-file-rise var(--scan-period) ease-in-out var(--wave-delay) infinite;
+}
+.auth-file-row .auth-chip::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 28%, var(--file-color) 50%, transparent 72%);
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .auth-file-row .auth-chip::before {
+    animation: auth-card-glint var(--scan-period) ease-in-out var(--wave-delay) infinite;
+  }
+}
+@keyframes auth-card-glint {
+  0% { transform: translateX(-85%); opacity: 0; }
+  12.5% { opacity: .16; }
+  25%, 100% { transform: translateX(85%); opacity: 0; }
 }
 .auth-file-row .auth-chip > span:last-child { max-width: 100%; overflow-wrap: anywhere; }
-.auth-file-row .auth-chip:nth-child(2) { --wave-delay: .4s; }
-.auth-file-row .auth-chip:nth-child(3) { --wave-delay: .8s; }
-.auth-file-row .auth-chip:nth-child(4) { --wave-delay: 1.2s; }
 @keyframes auth-file-rise {
-  0%, 62%, 100% {
+  0%, 38%, 100% {
     transform: translateY(0);
     border-color: rgba(148, 163, 184, .22);
     box-shadow: 0 8px 20px -6px transparent;
   }
-  28% {
-    transform: translateY(-12px);
+  12.5% {
+    transform: translateY(-10px);
     border-color: color-mix(in srgb, var(--file-color) 58%, transparent);
     box-shadow: 0 8px 20px -6px color-mix(in srgb, var(--file-color) 26%, transparent);
   }
