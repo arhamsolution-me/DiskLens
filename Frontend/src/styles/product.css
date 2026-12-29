@@ -32,6 +32,7 @@ body {font-size:var(--body); font-variant-numeric:tabular-nums}
 .dl-shell .dl-b1:hover:enabled,.dl-dialog .dl-b1:hover:enabled,.auth-page .auth-submit:hover:enabled {background:var(--action-hover)}
 .dl-dialog .dl-b1.danger,.dl-shell .dl-b1.danger {background:#b91c1c;color:white}
 .dl-dialog .dl-b1.danger:hover,.dl-shell .dl-b1.danger:hover {background:#991b1b}
+.auth-page {--action:#cc4c0c;--action-hover:#ad3e08;--on-action:white}
 .dl-shell .dl-nav-item.active {background:#b94309;color:white;box-shadow:inset 3px 0 #fdba74}
 .dl-nav-item.active::after {display:none}
 .dl-sidebar {--focus:#fdba74;overscroll-behavior:contain}
@@ -102,14 +103,14 @@ input[type=checkbox] {accent-color:var(--action);width:18px;height:18px;flex:non
 }
 
 .auth-page .auth-forgot {min-height:30px;color:var(--focus)}
-.auth-page .auth-card {border-radius:20px;box-shadow:0 8px 40px #0f172a0d}
+.auth-page .auth-card {background:transparent;border:0;box-shadow:none;border-radius:20px}
 .auth-page .auth-seg-btn {min-height:42px}
 .auth-page .auth-submit::after {display:none}
 .auth-page .auth-field-err,.dl-dialog [role=alert] {color:var(--danger)}
 .auth-page .auth-check {min-height:28px}
 .auth-page .auth-form {gap:16px}
 .auth-page .auth-form-sub {line-height:1.5}
-@media(max-width:480px){.auth-page .auth-card {padding:16px}.auth-page .auth-seg-btn {padding-inline:6px}}
+@media(max-width:480px){.auth-page .auth-card {padding:0}.auth-page .auth-seg-btn {padding-inline:6px}}
 
 .dl-welcome {max-width:660px;align-items:flex-start}
 .dl-welcome :is(p,h2) {margin:0;line-height:1.55}

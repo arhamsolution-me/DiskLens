@@ -11,7 +11,7 @@ async function getAuthHeaders() {
   };
 }
 
-export async function apiRequest(path, options = {}) {
+export async function apiRequest(path, options = {}, retried = false) {
   const headers = await getAuthHeaders();
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
@@ -21,6 +21,16 @@ export async function apiRequest(path, options = {}) {
     },
   });
   if (res.status === 401) {
+    if (!retried) {
+      try {
+        const { data: refreshed } = await supabase.auth.refreshSession();
+        if (refreshed?.session?.access_token) {
+          return apiRequest(path, options, true);
+        }
+      } catch {
+        // fall through to sign-out event
+      }
+    }
     // user session expired/revoked — let the app sign out cleanly
     window.dispatchEvent(new CustomEvent('dl:unauthorized'));
   }
