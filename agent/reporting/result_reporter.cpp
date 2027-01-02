@@ -65,7 +65,9 @@ bool reportResults(const string& jobId, const vector<string>& fileRecords) {
         return false;
     }
 
-    constexpr size_t limit = 5000;
+    // Keep each database transaction small enough for low-compute deployments.
+    // The queue retains the original page until every sub-batch is acknowledged.
+    constexpr size_t limit = 1000;
     const string endpoint = "/api/jobs/" + jobId + "/results";
     for (size_t offset = 0; offset < fileRecords.size(); offset += limit) {
         json body = {{"jobId", jobId}, {"files", json::array()}};

@@ -6,6 +6,7 @@ import FolderTreeTable from '../components/FolderTreeTable';
 export default function ScansPage({
   jobs,
   activeDevices,
+  dataUnavailable = false,
   initialMode = 'quick_scan',
   onRefresh,
   onNavigate,
@@ -257,7 +258,9 @@ export default function ScansPage({
           <p>Configure scan scope and monitor your current scan</p>
         </div>
         <div className="dl-acts">
-          {activeDevices.length === 0 ? (
+          {dataUnavailable && activeDevices.length === 0 ? (
+            <button type="button" className="dl-b1" disabled>Connection unavailable</button>
+          ) : activeDevices.length === 0 ? (
             <button type="button" className="dl-b1" onClick={() => onNavigate('agent')}>
               Pair Local Agent
             </button>
@@ -266,7 +269,7 @@ export default function ScansPage({
               <button
                 type="button"
                 className="dl-liq"
-                disabled={creatingScan || Boolean(stoppableJob)}
+                disabled={dataUnavailable || creatingScan || Boolean(stoppableJob)}
                 onClick={handleCreateScan}
               >
                 <span
@@ -384,7 +387,7 @@ export default function ScansPage({
                 onChange={(e) => { setSelectedDeviceId(e.target.value); setFullScanApproved(false); }}
               >
                 {activeDevices.length === 0 ? (
-                  <option value="">No devices paired</option>
+                  <option value="">{dataUnavailable ? 'Unable to load devices' : 'No devices paired'}</option>
                 ) : (
                   activeDevices.map((d) => (
                     <option key={d.id} value={d.id}>

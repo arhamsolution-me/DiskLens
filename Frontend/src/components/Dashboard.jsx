@@ -211,7 +211,7 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
         api.getAgents(),
       ]);
 
-      let loadedJobs = [];
+      let loadedJobs = jobs;
       const errors = [];
 
       if (jobsRes.status === 'fulfilled') {
@@ -222,7 +222,6 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
             : [];
         setJobs(loadedJobs);
       } else {
-        setJobs([]);
         errors.push(`Jobs: ${jobsRes.reason?.message || 'Unable to load'}`);
       }
 
@@ -236,8 +235,12 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
               : [];
         setAgents(list);
       } else {
-        setAgents([]);
         errors.push(`Agents: ${agentsRes.reason?.message || 'Unable to load'}`);
+      }
+
+      if (jobsRes.status === 'rejected') {
+        setApiError(errors.join(' · '));
+        return;
       }
 
       const completed = loadedJobs.filter((j) => j.status === 'completed');
@@ -447,6 +450,7 @@ export default function Dashboard({ user, dark, onToggleTheme, onSignOut, backen
           <ScansPage
             jobs={jobs}
             activeDevices={activeDevices}
+            dataUnavailable={Boolean(apiError)}
             initialMode={initialScanMode}
             onRefresh={loadDashboardData}
             onNavigate={navigateTo}

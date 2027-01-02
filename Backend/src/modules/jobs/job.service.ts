@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { deleteScanJob, type ScanDeletionOutcome } from '../results/bulk.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AgentJobPayload,
@@ -52,6 +53,7 @@ export interface SupabaseQueryBuilder {
 }
 
 export interface SupabaseLikeClient {
+  deleteScanJob?(jobId: string, userId: string): Promise<ScanDeletionOutcome | null>;
   from(table: string): SupabaseQueryBuilder;
   rpc(
     functionName: string,
@@ -61,6 +63,7 @@ export interface SupabaseLikeClient {
 
 export function createSupabaseJobsClient(client: SupabaseClient): SupabaseLikeClient {
   return {
+    deleteScanJob,
     from(table: string): SupabaseQueryBuilder {
       return client.from(table) as unknown as SupabaseQueryBuilder;
     },
@@ -229,6 +232,14 @@ export class JobService {
   async deleteJob(userId: string, jobId: string): Promise<{ jobId: string; deleted: boolean }> {
     if (!z.string().uuid().safeParse(jobId).success) {
       throw new JobServiceError(400, 'VALIDATION_ERROR', 'jobId must be a valid UUID');
+    }
+
+    const direct = await this.db.deleteScanJob?.(jobId, userId);
+    if (direct != null) {
+      if (direct === 'missing') throw new JobServiceError(404, 'JOB_NOT_FOUND', 'Scan job not found');
+      if (direct === 'forbidden') throw new JobServiceError(403, 'FORBIDDEN', 'You do not own this scan job');
+      if (direct === 'active') throw new JobServiceError(409, 'JOB_ACTIVE', 'Cancel this scan first, then delete it');
+      return { jobId, deleted: true };
     }
 
     const existing = await this.db

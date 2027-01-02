@@ -27,8 +27,8 @@ describe('DiskLens JSX app', () => {
     supabase.auth.getSession.mockResolvedValueOnce({ data: { session: null } });
     window.history.replaceState(null, '', '/duplicates/old-session');
     render(<App />);
-    fireEvent.change(await screen.findByPlaceholderText('you@example.com'), { target: { value: email } });
-    const field = screen.getByPlaceholderText('Enter your password');
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: email } });
+    const field = screen.getByLabelText('Password', { exact: true });
     fireEvent.change(field, { target: { value: password } });
     fireEvent.submit(field.form);
     expect(supabase.auth.signInWithPassword).toHaveBeenCalledWith({ email, password });
@@ -47,10 +47,10 @@ describe('DiskLens JSX app', () => {
     await screen.findByRole('heading', { name: 'Scans' });
     expect(window.location.pathname).toBe('/scans/testid');
     fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }));
-    const email = await screen.findByPlaceholderText('you@example.com', {}, { timeout: 3000 });
+    const email = await screen.findByLabelText('Email', {}, { timeout: 3000 });
     expect(window.location.pathname).toBe('/');
     fireEvent.change(email, { target: { value: user.email } });
-    const password = screen.getByPlaceholderText('Enter your password');
+    const password = screen.getByLabelText('Password', { exact: true });
     fireEvent.change(password, { target: { value: 'example-only' } });
     fireEvent.submit(password.form);
     await waitFor(() => expect(window.location.pathname).toBe('/dashboard/testid'), { timeout: 3500 });

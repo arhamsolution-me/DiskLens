@@ -108,7 +108,7 @@ bool pump(const string& job,uint64_t files,uint64_t bytes,const string& terminal
     };
     if (!terminal.empty()) progress(false);
     for (;;) {
-        auto rows = db.run("SELECT id,payload FROM batches WHERE job="+id+" AND payload<>'' ORDER BY id LIMIT 3");
+        auto rows = db.run("SELECT id,payload FROM batches WHERE job="+id+" AND payload<>'' ORDER BY id LIMIT 1");
         if (rows.empty()) break;
         vector<future<bool>> workers;
         for (auto& row : rows) {
