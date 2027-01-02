@@ -84,3 +84,18 @@ test('known API errors return their status and safe error envelope', async () =>
     },
   });
 });
+
+test('database timeouts and socket resets return a retryable response', async () => {
+  const errorApp = express();
+  errorApp.get('/temporary/:code', (request, _response, next) => {
+    next(Object.assign(new Error('Database connection interrupted'), { code: request.params.code }));
+  });
+  errorApp.use(errorHandler);
+
+  for (const code of ['57014', 'ECONNRESET']) {
+    const response = await request(errorApp).get('/temporary/' + code);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers['retry-after'], '5');
+    assert.equal(response.body.error.code, 'database_temporarily_unavailable');
+  }
+});

@@ -1,6 +1,7 @@
 #include "../common/declarations.cpp"
 
 #include <cctype>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -22,6 +23,7 @@ struct AuthTokenState {
 };
 
 AuthTokenState tokenState;
+std::atomic<bool> temporaryAuthFailure{false};
 std::mutex tokenMutex;
 
 bool isValidTokenFormat(const std::string& token) {
@@ -81,6 +83,8 @@ bool applyTokenResponse(const HttpResponse& response,
 bool requestToken(const std::string& endpoint, const Json& body,
                   const std::string& agentId) {
     const HttpResponse response = api::post(endpoint, body.dump(), "");
+    temporaryAuthFailure = response.status == 0 || response.status == 408 ||
+                           response.status == 429 || response.status >= 500;
     return applyTokenResponse(response, agentId);
 }
 
@@ -100,6 +104,7 @@ bool validateCredential(const std::string& credential) {
 }
 
 bool authenticateAgent() {
+    temporaryAuthFailure = false;
     std::string storedCredential;
     if (!retrieveCredential(storedCredential) || storedCredential.empty()) {
         return false;
@@ -132,6 +137,10 @@ bool authenticateAgent() {
 
     return requestToken("/api/agents/refresh",
                         Json{{"refreshToken", refreshToken}}, agentId);
+}
+
+bool isTemporaryAuthFailure() {
+    return temporaryAuthFailure.load();
 }
 
 bool authenticateAgent(const std::string& enrollmentToken,

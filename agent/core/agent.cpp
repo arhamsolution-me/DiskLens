@@ -146,12 +146,14 @@ bool start() {
     if (registration::checkRegistration(localDataFolder, agentId)) {
         state::setState(AgentState::Registered);
         if (!auth::refreshCredential()) {
-            // Stale or revoked credentials (e.g. left over from a test run) must
-            // not kill the app — fall back to unregistered so the user can pair.
-            logger::logWarning(
-                "Agent: stored credentials are invalid; starting unregistered "
-                "(pair again with a new code)");
-            state::setState(AgentState::Unregistered);
+            if (auth::isTemporaryAuthFailure()) {
+                logger::logWarning("Agent: backend unavailable; retaining registration and retrying authentication");
+                heartbeat::startHeartbeat(heartbeatInterval, agentId);
+                startJobWorker();
+            } else {
+                logger::logWarning("Agent: stored credentials are invalid; pair again with a new code");
+                state::setState(AgentState::Unregistered);
+            }
         } else {
             state::setState(AgentState::Authenticated);
             heartbeat::startHeartbeat(heartbeatInterval, agentId);

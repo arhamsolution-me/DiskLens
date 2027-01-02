@@ -268,6 +268,7 @@ bool authenticateAgent();
 bool authenticateAgent(const std::string& enrollmentToken,
                        const std::string& agentId);
 bool refreshCredential();
+bool isTemporaryAuthFailure();
 void revokeCredential();
 
 bool storeCredential(const std::string& credential);

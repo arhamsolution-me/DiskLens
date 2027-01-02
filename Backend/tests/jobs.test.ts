@@ -310,4 +310,24 @@ describe('Job schemas and service', () => {
       },
     });
   });
+
+  it('uses the direct deletion transaction and preserves authorization errors', async () => {
+    let outcome: 'deleted' | 'missing' | 'forbidden' | 'active' = 'deleted';
+    const service = new JobService({
+      ...createMockDb({}),
+      async deleteScanJob(jobId, userId) {
+        assert.equal(jobId, JOB_ID);
+        assert.equal(userId, USER_ID);
+        return outcome;
+      },
+    });
+    assert.deepEqual(await service.deleteJob(USER_ID, JOB_ID), { jobId: JOB_ID, deleted: true });
+    for (const [next, expected] of [['missing', 404], ['forbidden', 403], ['active', 409]] as const) {
+      outcome = next;
+      await assert.rejects(
+        service.deleteJob(USER_ID, JOB_ID),
+        (error: unknown) => error instanceof JobServiceError && error.statusCode === expected,
+      );
+    }
+  });
 });

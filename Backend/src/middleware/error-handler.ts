@@ -45,6 +45,20 @@ export const errorHandler: ErrorRequestHandler = (
     return;
   }
 
+  const databaseCode = error instanceof Error && 'code' in error ? String(error.code) : '';
+  if (['57014', '57P01', '57P02', '57P03', '53300', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ECONNREFUSED'].includes(databaseCode) ||
+      databaseCode.startsWith('08')) {
+    console.warn('Temporarily unavailable database connection:', databaseCode);
+    response.setHeader('Retry-After', '5');
+    response.status(503).json({
+      error: {
+        code: 'database_temporarily_unavailable',
+        message: 'Database is busy or temporarily disconnected. Please retry shortly.',
+      },
+    });
+    return;
+  }
+
   console.error(
     'Unhandled API error:',
     error instanceof Error ? error.name : 'UnknownError',

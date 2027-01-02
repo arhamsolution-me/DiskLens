@@ -12,25 +12,75 @@ export async function closeUploadPool() {
   await pool?.end();
 }
 
-async function transaction<T>(job: string, operation: (c: pg.PoolClient) => Promise<T>, finishing = false) {
+async function databaseTransaction<T>(
+  operation: (c: pg.PoolClient) => Promise<T>,
+  statementTimeoutMs = 100000,
+) {
   const c = await pool!.connect();
+  let connectionError: Error | undefined;
+  let rejectConnection: (error: Error) => void = () => {};
+  const disconnected = new Promise<never>((_resolve, reject) => {
+    rejectConnection = reject;
+  });
+  const onConnectionError = (error: Error) => {
+    connectionError = error;
+    rejectConnection(error);
+  };
+  // Pool error listeners only cover idle clients. COPY owns a checked-out
+  // client, so a socket reset must reject the request instead of crashing Node.
+  c.on('error', onConnectionError);
   try {
-    await c.query('begin');
-    await c.query("set local statement_timeout = '100s'");
+    return await Promise.race([disconnected, (async () => {
+      await c.query('begin');
+      await c.query("select set_config('statement_timeout', $1, true)", [String(statementTimeoutMs)]);
+      const result = await operation(c);
+      await c.query('commit');
+      return result;
+    })()]);
+  } catch (error) {
+    if (!connectionError) {
+      try {
+        await c.query('rollback');
+      } catch {
+        connectionError = new Error('Rollback failed');
+      }
+    }
+    throw error;
+  } finally {
+    c.release(connectionError);
+    c.removeListener('error', onConnectionError);
+  }
+}
+
+async function transaction<T>(job: string, operation: (c: pg.PoolClient) => Promise<T>, finishing = false) {
+  return databaseTransaction(async c => {
     // Take the final lock directly. Upgrading two shared locks caused deadlocks.
     const lock = finishing ? 'for update' : 'for share';
     const check = await c.query(`select id from public.scan_jobs where id=$1
       and status in ('running','claimed','cancelled') ${lock}`, [job]);
     if (!check.rowCount) throw Error('Invalid upload job');
-    const result = await operation(c);
-    await c.query('commit');
-    return result;
-  } catch (error) {
-    await c.query('rollback').catch(() => {});
-    throw error;
-  } finally {
-    c.release();
-  }
+    return operation(c);
+  });
+}
+
+export type ScanDeletionOutcome = 'deleted' | 'missing' | 'forbidden' | 'active';
+
+// Large foreign-key cascades can exceed the PostgREST request timeout.
+// Lock and authorize the parent in the same direct PostgreSQL transaction.
+export async function deleteScanJob(jobId: string, userId: string): Promise<ScanDeletionOutcome | null> {
+  if (!pool) return null;
+  return databaseTransaction(async c => {
+    const { rows } = await c.query(
+      'select user_id, status from public.scan_jobs where id=$1 for update',
+      [jobId],
+    );
+    const job = rows[0];
+    if (!job) return 'missing';
+    if (job.user_id !== userId) return 'forbidden';
+    if (job.status === 'running') return 'active';
+    await c.query('delete from public.scan_jobs where id=$1 and user_id=$2', [jobId, userId]);
+    return 'deleted';
+  }, 240000);
 }
 
 function* csv(files: ResultsReportInput['files']) {

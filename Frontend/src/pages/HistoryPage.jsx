@@ -47,14 +47,17 @@ export default function HistoryPage({ jobs, onNavigate, onCompareJob, onRefresh 
       for (const jobId of selectedIds) {
         await api.deleteJob(jobId);
         api.invalidateJobResultsCache(jobId);
+        setSelectedIds((prev) => prev.filter((id) => id !== jobId));
         if (selectedJobId === jobId) setSelectedJobId(null);
       }
-      setSelectedIds([]);
-      if (onRefresh) await onRefresh();
     } catch (err) {
       setDeleteErr(err.message || 'Failed to delete selected scans');
     } finally {
-      setDeletingJobId(null);
+      try {
+        if (onRefresh) await onRefresh();
+      } finally {
+        setDeletingJobId(null);
+      }
     }
   }
 
@@ -127,6 +130,7 @@ export default function HistoryPage({ jobs, onNavigate, onCompareJob, onRefresh 
     try {
       await api.deleteJob(jobId);
       api.invalidateJobResultsCache(jobId);
+      setSelectedIds((prev) => prev.filter((id) => id !== jobId));
       if (selectedJobId === jobId) setSelectedJobId(null);
       if (onRefresh) await onRefresh();
     } catch (err) {
@@ -191,6 +195,11 @@ export default function HistoryPage({ jobs, onNavigate, onCompareJob, onRefresh 
         <div role="alert" style={{ fontSize: 13, fontWeight: 600, color: 'var(--danger)', marginBottom: 10 }}>
           {deleteErr}
         </div>
+      )}
+      {deletingJobId && (
+        <p role="status" className="dl-card-sub" style={{ marginBottom: 12 }}>
+          Deleting scan history and file metadata. Large scans may take a few minutes.
+        </p>
       )}
 
       <section className="dl-card" style={{ padding: 14 }}>
